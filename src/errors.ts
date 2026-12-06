@@ -270,9 +270,10 @@ const DROPPED_CONNECTION_CODES = new Set([
 ]);
 
 /**
- * True when a fetch rejection means the connection closed before any response
- * arrived, so the request can safely be replayed. The code may sit anywhere
- * in the `cause` chain; the depth cap guards against cycles.
+ * True when a fetch rejection means the peer closed the connection before a
+ * response arrived. The server may still have executed the request, so only
+ * idempotent operations may be replayed. The code may sit anywhere in the
+ * `cause` chain; the depth cap guards against cycles.
  */
 export function isDroppedConnectionError(error: unknown): boolean {
 	let current: unknown = error;

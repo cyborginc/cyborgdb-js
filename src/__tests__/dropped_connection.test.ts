@@ -8,7 +8,8 @@ import {
 	type Server,
 	type ServerResponse,
 } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { CyborgDB } from "../client";
 import {
 	CyborgDBServiceError,
@@ -122,22 +123,24 @@ describe("replay on dropped connection", () => {
 		}
 	});
 
-	it("replays a binary upsert whose connection dropped", async () => {
-		const describeBody = JSON.stringify({
+	const describeBody = (dimension: number) =>
+		JSON.stringify({
 			index_name: "idx",
 			is_trained: false,
 			index_type: "ivfflat",
 			training_state: "untrained",
 			storage_precision: "float32",
-			dimension: 4,
+			dimension,
 			metric: "euclidean",
 			n_lists: 1,
 		});
+
+	it("replays a binary upsert whose connection dropped", async () => {
 		let upsertAttempts = 0;
 		const srv = await serve((_attempt, req, res) => {
 			if (req.url?.endsWith("/v1/indexes/describe")) {
 				res.writeHead(200, { "Content-Type": "application/json" });
-				res.end(describeBody);
+				res.end(describeBody(4));
 				return;
 			}
 			upsertAttempts++;
@@ -158,6 +161,56 @@ describe("replay on dropped connection", () => {
 				index.upsert({ ids: ["a", "b"], vectors: new Float32Array(8) }),
 			).resolves.toMatchObject({ status: "success" });
 			expect(upsertAttempts).toBe(2);
+		} finally {
+			await srv.close();
+		}
+	});
+
+	it("replays a large binary upsert when an idle kept-alive connection drops mid-request", async () => {
+		// An idle socket outliving `keepAliveTimeout` alone can't reproduce the
+		// EPIPE: the client sees the FIN while idle and reconnects. The failure
+		// needs the close to cross an in-flight request, so the server destroys
+		// the kept-alive socket on its next incoming bytes.
+		const dimension = 256;
+		const count = 4096; // 4 MiB of float32 vectors
+		let drops = 0;
+		let upsertResponses = 0;
+		const armed = new Set<Socket>();
+		const srv = await serve((_attempt, req, res) => {
+			const socket = req.socket;
+			if (req.url?.endsWith("/v1/indexes/describe")) {
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(describeBody(dimension));
+				armed.add(socket);
+				socket.once("data", () => {
+					drops++;
+					socket.destroy();
+				});
+				return;
+			}
+			// The doomed request can parse from the chunk that triggers the
+			// destroy; it must not be answered.
+			if (armed.has(socket)) return;
+			upsertResponses++;
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ status: "success", message: "ok" }));
+		});
+		try {
+			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
+			const index = await client.loadIndex({
+				indexName: "idx",
+				indexKey: new Uint8Array(32),
+			});
+			// Let the describe socket return to the pool so the upsert reuses it.
+			await sleep(50);
+			await expect(
+				index.upsert({
+					ids: Array.from({ length: count }, (_, i) => `id-${i}`),
+					vectors: new Float32Array(count * dimension),
+				}),
+			).resolves.toMatchObject({ status: "success" });
+			expect(drops).toBe(1);
+			expect(upsertResponses).toBe(1);
 		} finally {
 			await srv.close();
 		}

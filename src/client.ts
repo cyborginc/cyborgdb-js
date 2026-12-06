@@ -178,9 +178,10 @@ export class CyborgDB {
 			console.warn("SSL verification disabled in Node.js environment");
 		}
 
-		// Replay a request once when a stale kept-alive connection dropped
-		// before any response arrived. Only idempotent operations are replayed
-		// (see REPLAYABLE_POST_PATHS); streaming bodies can't be.
+		// Replay a request once when a kept-alive connection dropped mid-request.
+		// The server may still be executing the first attempt, so this is safe
+		// only for idempotent operations (see REPLAYABLE_POST_PATHS); streaming
+		// bodies can't be resent.
 		const transport = fetchApi ?? globalThis.fetch.bind(globalThis);
 		const replayOnDroppedConnection: typeof fetch = async (url, init) => {
 			try {
