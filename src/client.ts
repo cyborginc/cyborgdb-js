@@ -6,7 +6,7 @@ import { createInsecureFetch } from "./insecureFetch";
 import type {
 	CreateIndexRequest,
 	CreateIndexRequestStoragePrecisionEnum,
-	IndexInfoResponseModel,
+	IndexInfo,
 	IndexOperationRequest,
 	MetadataFieldPolicy,
 } from "./models";
@@ -179,7 +179,7 @@ export class CyborgDB {
 	 */
 	async listIndexes(): Promise<string[]> {
 		try {
-			const response = await this.api.listIndexesV1IndexesListGet();
+			const response = await this.api.listIndexes();
 			return response.indexes || [];
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -299,7 +299,7 @@ export class CyborgDB {
 				...(bm25B !== undefined && { bm25B }),
 			};
 
-			await this.api.createIndexV1IndexesCreatePost({
+			await this.api.createIndex({
 				createIndexRequest: createRequest,
 			});
 			return new EncryptedIndex(indexName, indexKey, this.api);
@@ -342,7 +342,7 @@ export class CyborgDB {
 	private async describeIndex(
 		indexName: string,
 		indexKey?: Uint8Array,
-	): Promise<IndexInfoResponseModel> {
+	): Promise<IndexInfo> {
 		try {
 			// Convert binary key to hex string format expected by API. Omit it
 			// entirely for fully-KMS-managed indexes (server resolves the KEK).
@@ -355,7 +355,7 @@ export class CyborgDB {
 			};
 
 			// Make API call to retrieve comprehensive index information
-			const apiResponse = await this.api.getIndexInfoV1IndexesDescribePost({
+			const apiResponse = await this.api.describeIndex({
 				indexOperationRequest: request,
 			});
 
@@ -430,8 +430,7 @@ export class CyborgDB {
 	 */
 	async getTrainingStatus(): Promise<TrainingStatus> {
 		try {
-			const response =
-				await this.api.getTrainingStatusV1IndexesTrainingStatusGet();
+			const response = await this.api.getTrainingStatus();
 			// The service also reports its worker and queue internals; those
 			// stay out of the public API.
 			return {
@@ -449,7 +448,7 @@ export class CyborgDB {
 	 */
 	async listEmbeddingModels(): Promise<EmbeddingModel[]> {
 		try {
-			const response = await this.api.listEmbeddingModelsV1EmbeddingModelsGet();
+			const response = await this.api.listEmbeddingModels();
 			return (response.models ?? []).map(
 				({ name, revision, dimension, maxSeqLength, normalize }) => ({
 					name,
@@ -470,7 +469,7 @@ export class CyborgDB {
 	 */
 	async getHealth(): Promise<HealthResponse> {
 		try {
-			const response = await this.api.healthCheckV1HealthGet();
+			const response = await this.api.healthCheck();
 			return response as HealthResponse;
 		} catch (error: unknown) {
 			handleApiError(error);

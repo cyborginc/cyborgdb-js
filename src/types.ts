@@ -6,8 +6,9 @@
  */
 
 import type {
+	GetResultItem as GeneratedGetResultItem,
 	QueryResponse as GeneratedQueryResponse,
-	GetResultItemModel,
+	VectorItem as GeneratedVectorItem,
 	MetadataFieldPolicy,
 	QueryResultItem,
 } from "./models";
@@ -151,11 +152,21 @@ export interface HealthResponse {
 }
 
 /**
+ * An item to upsert. The contract carries `contents` as a UTF-8 string; the
+ * SDK also takes bytes, which it sends as their UTF-8 text and rejects before
+ * the request if they are not valid UTF-8.
+ */
+export interface VectorItem extends Omit<GeneratedVectorItem, "contents"> {
+	/** Text, or bytes holding UTF-8 text. */
+	contents?: string | Uint8Array | ArrayBuffer | null;
+}
+
+/**
  * Get operation result item with proper typing
  * Extends GetResultItemModel from models with enhanced type safety for metadata and contents
  */
 export interface GetResultItem
-	extends Omit<GetResultItemModel, "metadata" | "contents"> {
+	extends Omit<GeneratedGetResultItem, "metadata" | "contents"> {
 	/**
 	 * The stored content, returned verbatim as a string (if included). Contents
 	 * are UTF-8 text: bytes upserted as a Uint8Array come back as their UTF-8

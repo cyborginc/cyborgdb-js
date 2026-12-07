@@ -6,7 +6,7 @@
  * `Error`. Used by both the `CyborgDB` client and `EncryptedIndex` so the two
  * don't carry divergent copies of this logic.
  */
-import type { ErrorResponseModel, FieldError } from "./models";
+import type { ErrorResponse, FieldError } from "./models";
 
 // Opt-in verbose diagnostics. Off by default so the SDK doesn't spam the host
 // app's console on every failure — the thrown Error already carries the
@@ -459,7 +459,7 @@ function detailOf(errorBody: unknown): string | null {
 	if (typeof errorBody === "string") return errorBody !== "" ? errorBody : null;
 	if (typeof errorBody !== "object" || errorBody === null) return null;
 	if (!("detail" in errorBody)) return null;
-	const value = (errorBody as ErrorResponseModel).detail;
+	const value = (errorBody as ErrorResponse).detail;
 	if (typeof value === "string") return value;
 	if (value === undefined || value === null) return null;
 	return JSON.stringify(value);
@@ -467,13 +467,13 @@ function detailOf(errorBody: unknown): string | null {
 
 function kindOf(errorBody: unknown): string | null {
 	if (typeof errorBody !== "object" || errorBody === null) return null;
-	const value = (errorBody as ErrorResponseModel).kind;
+	const value = (errorBody as ErrorResponse).kind;
 	return typeof value === "string" && value !== "" ? value : null;
 }
 
 function fieldErrorsOf(errorBody: unknown): FieldError[] | null {
 	if (typeof errorBody !== "object" || errorBody === null) return null;
-	const value = (errorBody as ErrorResponseModel).errors;
+	const value = (errorBody as ErrorResponse).errors;
 	if (!Array.isArray(value)) return null;
 	return value.filter(
 		(item): item is FieldError => typeof item === "object" && item !== null,

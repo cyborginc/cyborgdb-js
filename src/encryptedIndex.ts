@@ -22,8 +22,8 @@ import type {
 	CreateUserRequest,
 	DeleteRequest,
 	GetRequest,
-	GetResponseModel,
-	IndexInfoResponseModel,
+	GetResponse,
+	IndexInfo,
 	IndexOperationRequest,
 	ListIDsRequest,
 	ListIDsResponse,
@@ -31,10 +31,10 @@ import type {
 	MetadataResult,
 	QueryMetadataRequest,
 	QueryMetadataResponse,
-	Request,
+	QueryRequest,
 	TrainRequest,
 	UpsertRequest,
-	VectorItem,
+	VectorItem as WireVectorItem,
 } from "./models";
 import type {
 	BM25Description,
@@ -45,6 +45,7 @@ import type {
 	QueryResponse,
 	TrainResponse,
 	UpsertResponse,
+	VectorItem,
 } from "./types";
 
 const QUERY_INCLUDE = ["distance", "metadata"] as const;
@@ -178,9 +179,7 @@ export class EncryptedIndex {
 		this.api = api;
 	}
 
-	private async describeIndex(
-		indexName: string,
-	): Promise<IndexInfoResponseModel> {
+	private async describeIndex(indexName: string): Promise<IndexInfo> {
 		try {
 			// Omit indexKey for fully-KMS-managed indexes (server resolves the KEK).
 			const request: IndexOperationRequest = this.withKey({
@@ -188,11 +187,11 @@ export class EncryptedIndex {
 			});
 
 			// Get the full response object
-			const apiResponse = await this.api.getIndexInfoV1IndexesDescribePost({
+			const apiResponse = await this.api.describeIndex({
 				indexOperationRequest: request,
 			});
 
-			// Extract the body which contains the IndexInfoResponseModel
+			// Extract the body which contains the IndexInfo
 			return apiResponse;
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -209,8 +208,7 @@ export class EncryptedIndex {
 	}
 	public async isTraining(): Promise<boolean> {
 		try {
-			const response =
-				await this.api.getTrainingStatusV1IndexesTrainingStatusGet();
+			const response = await this.api.getTrainingStatus();
 			return (response.trainingIndexes ?? []).includes(this.indexName);
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -284,7 +282,7 @@ export class EncryptedIndex {
 	 */
 	public async getNumVectors(): Promise<number> {
 		try {
-			const response = await this.api.getIndexSizeV1VectorsNumVectorsPost({
+			const response = await this.api.numVectors({
 				indexOperationRequest: this.withKey({ indexName: this.indexName }),
 			});
 			return response.result;
@@ -304,7 +302,7 @@ export class EncryptedIndex {
 
 			// Call the getIndexInfo API first
 			try {
-				await this.api.getIndexInfoV1IndexesDescribePost({
+				await this.api.describeIndex({
 					indexOperationRequest: request,
 				});
 			} catch (infoError: unknown) {
@@ -320,7 +318,7 @@ export class EncryptedIndex {
 				throw infoError;
 			}
 
-			const response = await this.api.deleteIndexV1IndexesDeletePost({
+			const response = await this.api.deleteIndex({
 				indexOperationRequest: request,
 			});
 
@@ -353,12 +351,12 @@ export class EncryptedIndex {
 				include: includeFields,
 			});
 
-			const response = await this.api.getVectorsV1VectorsGetPost({
+			const response = await this.api.getVectors({
 				getRequest,
 			});
 
 			// Process the results to match Python SDK format
-			const responseBody: GetResponseModel = response;
+			const responseBody: GetResponse = response;
 			const items = responseBody.results || [];
 
 			// Convert results to the expected format
@@ -410,7 +408,7 @@ export class EncryptedIndex {
 				maxMemory: maxMemory ?? undefined,
 			});
 
-			const response = await this.api.trainIndexV1IndexesTrainPost({
+			const response = await this.api.trainIndex({
 				trainRequest,
 			});
 			return response as TrainResponse;
@@ -639,7 +637,7 @@ export class EncryptedIndex {
 			}
 
 			// Convert items to the format expected by the API
-			const processedItems: VectorItem[] = finalItems.map((item, index) => {
+			const processedItems: WireVectorItem[] = finalItems.map((item, index) => {
 				return {
 					id: item.id,
 					vector: item.vector,
@@ -650,7 +648,7 @@ export class EncryptedIndex {
 					// Date values become epoch ms (the contract's datetime encoding);
 					// left alone they would JSON-serialize as ISO strings.
 					metadata: item.metadata
-						? (coerceDatetimes(item.metadata) as VectorItem["metadata"])
+						? (coerceDatetimes(item.metadata) as WireVectorItem["metadata"])
 						: undefined,
 				};
 			});
@@ -660,7 +658,7 @@ export class EncryptedIndex {
 				items: processedItems,
 			});
 
-			const response = await this.api.upsertVectorsV1VectorsUpsertPost({
+			const response = await this.api.upsertVectors({
 				upsertRequest,
 			});
 			return response as UpsertResponse;
@@ -813,7 +811,7 @@ export class EncryptedIndex {
 		}
 
 		try {
-			const requestData: Request = this.withKey({
+			const requestData: QueryRequest = this.withKey({
 				indexName: this.indexName,
 				topK: topK ?? undefined,
 				nProbes: nProbes ?? undefined,
@@ -836,8 +834,8 @@ export class EncryptedIndex {
 				windowMult: windowMult ?? undefined,
 			});
 
-			const response = await this.api.queryVectorsV1VectorsQueryPost({
-				request: requestData,
+			const response = await this.api.queryVectors({
+				queryRequest: requestData,
 			});
 
 			if (!response) {
@@ -874,7 +872,7 @@ export class EncryptedIndex {
 				ids: ids,
 			});
 
-			const response = await this.api.deleteVectorsV1VectorsDeletePost({
+			const response = await this.api.deleteVectors({
 				deleteRequest,
 			});
 			return response as DeleteResponse;
@@ -984,10 +982,9 @@ export class EncryptedIndex {
 				...(requireAllTerms !== undefined && { requireAllTerms }),
 			});
 
-			const response: QueryMetadataResponse =
-				await this.api.queryMetadataV1VectorsQueryMetadataPost({
-					queryMetadataRequest,
-				});
+			const response: QueryMetadataResponse = await this.api.queryMetadata({
+				queryMetadataRequest,
+			});
 
 			// Match core's list[MetadataResult]: always { id, ... } rows. A text
 			// query is ranked by relevance and each row carries a BM25 `score`; a
@@ -1056,7 +1053,7 @@ export class EncryptedIndex {
 				indexName: this.indexName,
 			});
 
-			const response = await this.api.listIdsV1VectorsListIdsPost({
+			const response = await this.api.listIds({
 				listIDsRequest,
 			});
 			const responseBody: ListIDsResponse = response;
@@ -1165,10 +1162,9 @@ export class EncryptedIndex {
 				batch,
 			});
 
-			const response =
-				await this.api.upsertVectorsBinaryV1VectorsUpsertBinaryPost({
-					binaryUpsertRequest,
-				});
+			const response = await this.api.upsertVectorsBinary({
+				binaryUpsertRequest,
+			});
 			return response as UpsertResponse;
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -1276,10 +1272,9 @@ export class EncryptedIndex {
 				windowMult: windowMult ?? undefined,
 			});
 
-			const response =
-				await this.api.queryVectorsBinaryV1VectorsQueryBinaryPost({
-					binaryQueryRequest,
-				});
+			const response = await this.api.queryVectorsBinary({
+				binaryQueryRequest,
+			});
 			return response as QueryResponse;
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -1320,16 +1315,14 @@ export class EncryptedIndex {
 		try {
 			// SDK-supplied-KEK indexes: the service needs the index key to
 			// unwrap the root DEK and re-wrap it under the new user's key.
-			// KMS-backed indexes resolve it server-side, so indexKey is omitted.
-			const createUserRequest: CreateUserRequest = {
-				permissions,
-				...(this.indexKeyHex !== undefined && {
-					indexKey: this.indexKeyHex,
-				}),
-			};
-			const response = await this.api.createUserV1IndexesIndexNameUsersPost({
+			// Like listUsers and deleteUser, it goes in the X-Index-Key
+			// header; the service rejects it in the body. KMS-backed indexes
+			// resolve it server-side, so the header is omitted.
+			const createUserRequest: CreateUserRequest = { permissions };
+			const response = await this.api.createUser({
 				indexName: this.indexName,
 				createUserRequest,
+				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
 			});
 			return { userId: response.userId, apiKey: response.apiKey };
 		} catch (error: unknown) {
@@ -1348,7 +1341,7 @@ export class EncryptedIndex {
 	 */
 	async listUsers(): Promise<{ userId: string; permissions: string[] }[]> {
 		try {
-			const response = await this.api.listUsersV1IndexesIndexNameUsersGet({
+			const response = await this.api.listUsers({
 				indexName: this.indexName,
 				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
 			});
@@ -1373,7 +1366,7 @@ export class EncryptedIndex {
 	 */
 	async deleteUser({ userId }: { userId: string }): Promise<void> {
 		try {
-			await this.api.deleteUserV1IndexesIndexNameUsersUserIdDelete({
+			await this.api.deleteUser({
 				indexName: this.indexName,
 				userId,
 				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
