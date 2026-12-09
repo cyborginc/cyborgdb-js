@@ -1320,16 +1320,14 @@ export class EncryptedIndex {
 		try {
 			// SDK-supplied-KEK indexes: the service needs the index key to
 			// unwrap the root DEK and re-wrap it under the new user's key.
-			// KMS-backed indexes resolve it server-side, so indexKey is omitted.
-			const createUserRequest: CreateUserRequest = {
-				permissions,
-				...(this.indexKeyHex !== undefined && {
-					indexKey: this.indexKeyHex,
-				}),
-			};
+			// It goes in the X-Index-Key header, like the other user endpoints;
+			// a key in the body is rejected. KMS-backed indexes resolve it
+			// server-side, so the header is omitted.
+			const createUserRequest: CreateUserRequest = { permissions };
 			const response = await this.api.createUserV1IndexesIndexNameUsersPost({
 				indexName: this.indexName,
 				createUserRequest,
+				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
 			});
 			return { userId: response.userId, apiKey: response.apiKey };
 		} catch (error: unknown) {

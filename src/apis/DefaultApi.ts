@@ -125,6 +125,7 @@ export interface CreateIndexV1IndexesCreatePostRequest {
 export interface CreateUserV1IndexesIndexNameUsersPostRequest {
     indexName: string;
     createUserRequest: CreateUserRequest;
+    xIndexKey?: string | null;
 }
 
 export interface DeleteIndexV1IndexesDeletePostRequest {
@@ -267,6 +268,10 @@ export class DefaultApi extends runtime.BaseAPI {
         const headerParameters: runtime.HTTPHeaders = {};
 
         headerParameters['Content-Type'] = 'application/json';
+
+        if (requestParameters['xIndexKey'] != null) {
+            headerParameters['X-Index-Key'] = String(requestParameters['xIndexKey']);
+        }
 
         if (this.configuration && this.configuration.apiKey) {
             headerParameters["X-API-Key"] = await this.configuration.apiKey("X-API-Key"); // APIKeyHeader authentication
