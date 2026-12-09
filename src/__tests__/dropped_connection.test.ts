@@ -8,8 +8,7 @@ import {
 	type Server,
 	type ServerResponse,
 } from "node:http";
-import type { AddressInfo, Socket } from "node:net";
-import { setTimeout as sleep } from "node:timers/promises";
+import type { AddressInfo } from "node:net";
 import { CyborgDB } from "../client";
 import {
 	CyborgDBServiceError,
@@ -193,11 +192,10 @@ describe("replay on dropped connection", () => {
 			await index.upsert({ ids: ["a"], vectors: new Float32Array(4) });
 			await index.upsert({ ids: ["b"], vectors: new Float32Array(4) });
 
-			// Reads never carry a key.
 			expect(readKeys).toEqual([undefined]);
-			// First attempt, its replay, then the second upsert call.
+			// First attempt, its replay, then the second upsert call. The
+			// pattern is the only format the service accepts.
 			expect(upsertKeys).toHaveLength(3);
-			// The service accepts only ^[A-Za-z0-9._:-]{1,128}$.
 			expect(upsertKeys[0]).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
 			expect(upsertKeys[1]).toBe(upsertKeys[0]);
 			expect(upsertKeys[2]).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
@@ -207,31 +205,25 @@ describe("replay on dropped connection", () => {
 		}
 	});
 
-	it("replays a large binary upsert when an idle kept-alive connection drops mid-request", async () => {
-		// An idle socket outliving `keepAliveTimeout` alone can't reproduce the
-		// EPIPE: the client sees the FIN while idle and reconnects. The failure
-		// needs the close to cross an in-flight request, so the server destroys
-		// the kept-alive socket on its next incoming bytes.
+	it("replays a large binary upsert whose connection drops mid-request", async () => {
+		// `request` fires once the headers parse, while the 4 MiB body is
+		// still streaming, so destroying here closes an in-flight request on
+		// whatever connection carries it — no reliance on pool reuse.
 		const dimension = 256;
 		const count = 4096; // 4 MiB of float32 vectors
-		let drops = 0;
+		let upsertAttempts = 0;
 		let upsertResponses = 0;
-		const armed = new Set<Socket>();
 		const srv = await serve((_attempt, req, res) => {
-			const socket = req.socket;
 			if (req.url?.endsWith("/v1/indexes/describe")) {
 				res.writeHead(200, { "Content-Type": "application/json" });
 				res.end(describeBody(dimension));
-				armed.add(socket);
-				socket.once("data", () => {
-					drops++;
-					socket.destroy();
-				});
 				return;
 			}
-			// The doomed request can parse from the chunk that triggers the
-			// destroy; it must not be answered.
-			if (armed.has(socket)) return;
+			upsertAttempts++;
+			if (upsertAttempts === 1) {
+				req.socket.destroy();
+				return;
+			}
 			upsertResponses++;
 			res.writeHead(200, { "Content-Type": "application/json" });
 			res.end(JSON.stringify({ status: "success", message: "ok" }));
@@ -242,15 +234,13 @@ describe("replay on dropped connection", () => {
 				indexName: "idx",
 				indexKey: new Uint8Array(32),
 			});
-			// Let the describe socket return to the pool so the upsert reuses it.
-			await sleep(50);
 			await expect(
 				index.upsert({
 					ids: Array.from({ length: count }, (_, i) => `id-${i}`),
 					vectors: new Float32Array(count * dimension),
 				}),
 			).resolves.toMatchObject({ status: "success" });
-			expect(drops).toBe(1);
+			expect(upsertAttempts).toBe(2);
 			expect(upsertResponses).toBe(1);
 		} finally {
 			await srv.close();

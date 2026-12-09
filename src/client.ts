@@ -112,11 +112,8 @@ function isReplayableRequest(
 }
 
 /**
- * The service dedups retried upserts by `Idempotency-Key`: a replay carrying
- * the first attempt's key shares that attempt's execution (or its recorded
- * response) instead of running the upsert again, so a replay can neither
- * double the server's work nor race a still-running first attempt. The other
- * replayable paths are reads, which need no key.
+ * The service dedups retried upserts by `Idempotency-Key`: a replay with the
+ * first attempt's key shares its execution instead of re-running the upsert.
  */
 const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
 
@@ -139,10 +136,8 @@ function isIdempotencyKeyedRequest(
 
 /**
  * Attach a fresh Idempotency-Key, keeping one already set. Mutates `init`,
- * which a replay resends verbatim, so both attempts carry the same key. An
- * init without headers is left alone: `init.headers` replaces a `Request`'s
- * own headers wholesale, so adding them to a bare init could silently drop
- * the API key.
+ * which a replay resends verbatim, so both attempts share the key. A bare
+ * init is left alone — setting `init.headers` would mask a `Request`'s own.
  */
 function ensureIdempotencyKey(init: RequestInit): void {
 	const headers = init.headers;
@@ -245,8 +240,7 @@ export class CyborgDB {
 		// Replay a request once when a kept-alive connection dropped mid-request.
 		// The server may still be executing the first attempt, so this is safe
 		// only for idempotent operations (see REPLAYABLE_POST_PATHS); streaming
-		// bodies can't be resent. Upserts additionally carry an Idempotency-Key
-		// so the service can share one execution between the two attempts.
+		// bodies can't be resent.
 		const transport = fetchApi ?? globalThis.fetch.bind(globalThis);
 		const replayOnDroppedConnection: typeof fetch = async (url, init) => {
 			if (init && isIdempotencyKeyedRequest(url, init)) {
