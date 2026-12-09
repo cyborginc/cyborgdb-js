@@ -643,7 +643,7 @@ export class DefaultApi extends runtime.BaseAPI {
     }
 
     /**
-     * Check if the API is running.
+     * Check if the API is running.  Always 200 while the service is serving. Every value is a string:    * `status`, `api_version` and `version`.   * `kms`: `ok`, `degraded` while a KMS slot\'s provider is not answering (its     requests get 503 until a probe after the cooldown succeeds), or `disabled`     when no KMS registry is configured.   * `kms_degraded_slots`: how many slots are degraded; only while `kms` is `degraded`.   * `kms_last_failure`: when a KMS provider last failed to answer (RFC 3339, UTC);     present once any has.  The status stays 200 when KMS is degraded: restarting the service would not fix the provider. Alert on `kms` instead.
      * Health check endpoint
      */
     async healthCheckRaw(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<runtime.ApiResponse<{ [key: string]: string; }>> {
@@ -654,7 +654,7 @@ export class DefaultApi extends runtime.BaseAPI {
     }
 
     /**
-     * Check if the API is running.
+     * Check if the API is running.  Always 200 while the service is serving. Every value is a string:    * `status`, `api_version` and `version`.   * `kms`: `ok`, `degraded` while a KMS slot\'s provider is not answering (its     requests get 503 until a probe after the cooldown succeeds), or `disabled`     when no KMS registry is configured.   * `kms_degraded_slots`: how many slots are degraded; only while `kms` is `degraded`.   * `kms_last_failure`: when a KMS provider last failed to answer (RFC 3339, UTC);     present once any has.  The status stays 200 when KMS is degraded: restarting the service would not fix the provider. Alert on `kms` instead.
      * Health check endpoint
      */
     async healthCheck(initOverrides?: RequestInit | runtime.InitOverrideFunction): Promise<{ [key: string]: string; }> {

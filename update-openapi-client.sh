@@ -29,13 +29,32 @@ fi
 # Set the specific version
 export OPENAPI_GENERATOR_VERSION=7.22.0
 
+# typescript-fetch 7.22.0 attaches the wrong description to a property whose
+# schema carries `examples` (embedding_model got the X-Index-Key header's
+# text). Examples don't affect the generated code, so drop them.
+SPEC_TMP_DIR=$(mktemp -d)
+node -e '
+const fs = require("fs");
+const strip = (v) => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (v && typeof v === "object") {
+        const out = {};
+        for (const [k, x] of Object.entries(v)) if (k !== "examples") out[k] = strip(x);
+        return out;
+    }
+    return v;
+};
+fs.writeFileSync(process.argv[2], JSON.stringify(strip(JSON.parse(fs.readFileSync(process.argv[1], "utf8"))), null, 2));
+' "$SPEC" "$SPEC_TMP_DIR/openapi.json"
+
 # Generate the client
 openapi-generator-cli generate \
-    -i "$SPEC" \
+    -i "$SPEC_TMP_DIR/openapi.json" \
     -g typescript-fetch \
     -o src \
     --skip-validate-spec
 
+rm -rf "$SPEC_TMP_DIR"
 echo "Generated TypeScript client"
 
 # The typescript-fetch template emits imports the generated file doesn't

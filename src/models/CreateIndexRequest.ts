@@ -53,7 +53,7 @@ export interface CreateIndexRequest {
      */
     dimension?: number | null;
     /**
-     * 32-byte index key as hex. Required on every request to an index created with `index_key`; omit it for a KMS-backed index, whose key the service resolves itself. The user-management operations take the key in this header; every other operation takes `index_key` in the request body.
+     * Text embedding model that turns `contents` and `query_contents` into vectors. Must be one of the models listed by `GET /v1/embedding-models`; the bare name is accepted, in any case. Sets the index dimension; a `dimension` that disagrees with the model returns 400.
      * @type {string}
      * @memberof CreateIndexRequest
      */

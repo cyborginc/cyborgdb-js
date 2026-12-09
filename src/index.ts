@@ -9,6 +9,8 @@
  * Import it from `cyborgdb/integrations/langchain` instead.
  */
 
+import type { QueryRequest } from "./models";
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const VERSION = require("../package.json").version;
 
@@ -44,8 +46,10 @@ export {
 export type {
 	ErrorResponse as ErrorResponseModel,
 	GetResponse as GetResponseModel,
-	QueryRequest as BatchQueryRequest,
 } from "./models";
+export type BatchQueryRequest = Omit<QueryRequest, "queryVectors"> & {
+	queryVectors: number[][];
+};
 // Export commonly used types and interfaces
 export {
 	BM25Config,
