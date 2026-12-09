@@ -139,9 +139,26 @@ export class CyborgDB {
 		// throws a `ResponseError` whose `response.body` is a `ReadableStream`,
 		// so `handleApiError` can't recover the server's `detail` synchronously
 		// without this.
+		//
+		// Redirects are never followed. Fetch drops only `Authorization` on a
+		// cross-origin redirect, so X-API-Key, X-Index-Key and (on a 307/308)
+		// an `index_key` body would reach wherever it points. The service never
+		// redirects its API, so a 3xx means the base URL or something in front
+		// of the service is misconfigured; it is raised as an error naming the
+		// target. cyborgdb-py and cyborgdb-go refuse redirects the same way.
 		const inner = fetchApi ?? globalThis.fetch.bind(globalThis);
 		fetchApi = async (url: RequestInfo | URL, init?: RequestInit) => {
-			const res = await inner(url, init);
+			const res = await inner(url, { ...init, redirect: "manual" });
+			if (
+				res.type === "opaqueredirect" ||
+				(res.status >= 300 && res.status < 400)
+			) {
+				// Browsers hide an opaque redirect's status and Location.
+				const target = res.headers.get("location") ?? "another URL";
+				(res as unknown as { parsedBody?: unknown }).parsedBody =
+					`refusing to follow a redirect to ${target}: check the client's base URL`;
+				return res;
+			}
 			if (!res.ok) {
 				try {
 					const text = await res.clone().text();
