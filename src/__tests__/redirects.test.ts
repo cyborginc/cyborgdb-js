@@ -80,37 +80,26 @@ describe("redirects", () => {
 	});
 });
 
-test("a refused redirect's body is released, so no connection is left open", async () => {
-	const open = new Set<import("node:net").Socket>();
-	// A body large enough that undici can't have read it all ahead of time.
-	const body = "x".repeat(1 << 20);
+// Node's fetch holds a connection until its body is read or cancelled. When
+// the released connection then closes differs by Node version (22 pools it for
+// a few idle seconds, 24 closes it at once), so this checks the cancel itself.
+test("a refused redirect's body is cancelled, releasing the connection", async () => {
 	const server = createServer((_req, res) => {
-		res.writeHead(307, {
-			Location: "http://localhost:1/v1/indexes/list",
-			"Content-Length": String(body.length),
-		});
-		res.end(body);
-	});
-	server.on("connection", (socket) => {
-		open.add(socket);
-		socket.on("close", () => open.delete(socket));
+		res.writeHead(307, { Location: "http://localhost:1/v1/indexes/list" });
+		res.end("redirect body");
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const cancel = jest.spyOn(ReadableStream.prototype, "cancel");
 	try {
 		const { port } = server.address() as AddressInfo;
 		const client = new CyborgDB({
 			baseUrl: `http://127.0.0.1:${port}`,
 			apiKey: "k",
 		});
-		for (let i = 0; i < 3; i++) {
-			await expect(client.listIndexes()).rejects.toBeInstanceOf(CyborgDBError);
-		}
-		// A released body frees its socket; an unread one holds it open.
-		for (let waited = 0; open.size > 0 && waited < 2000; waited += 50) {
-			await new Promise((r) => setTimeout(r, 50));
-		}
-		expect(open.size).toBe(0);
+		await expect(client.listIndexes()).rejects.toBeInstanceOf(CyborgDBError);
+		expect(cancel).toHaveBeenCalled();
 	} finally {
+		cancel.mockRestore();
 		server.closeAllConnections();
 		server.close();
 	}
