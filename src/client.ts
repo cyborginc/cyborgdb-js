@@ -77,28 +77,92 @@ const REPLAYABLE_POST_PATHS = [
 	"/v1/indexes/describe",
 ];
 
-function isReplayableRequest(
-	input: RequestInfo | URL,
-	init?: RequestInit,
-): boolean {
-	const method = (
+function requestMethod(input: RequestInfo | URL, init?: RequestInit): string {
+	return (
 		init?.method ?? (input instanceof Request ? input.method : "GET")
 	).toUpperCase();
-	if (method === "GET" || method === "HEAD") return true;
-	if (method !== "POST") return false;
+}
+
+function requestPathname(input: RequestInfo | URL): string | null {
 	const href =
 		typeof input === "string"
 			? input
 			: input instanceof URL
 				? input.href
 				: input.url;
-	let pathname: string;
 	try {
-		pathname = new URL(href).pathname;
+		return new URL(href).pathname;
 	} catch {
-		return false;
+		return null;
 	}
-	return REPLAYABLE_POST_PATHS.some((path) => pathname.endsWith(path));
+}
+
+function isReplayableRequest(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): boolean {
+	const method = requestMethod(input, init);
+	if (method === "GET" || method === "HEAD") return true;
+	if (method !== "POST") return false;
+	const pathname = requestPathname(input);
+	return (
+		pathname !== null &&
+		REPLAYABLE_POST_PATHS.some((path) => pathname.endsWith(path))
+	);
+}
+
+/**
+ * The service dedups retried upserts by `Idempotency-Key`: a replay carrying
+ * the first attempt's key shares that attempt's execution (or its recorded
+ * response) instead of running the upsert again, so a replay can neither
+ * double the server's work nor race a still-running first attempt. The other
+ * replayable paths are reads, which need no key.
+ */
+const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+
+const IDEMPOTENT_POST_PATHS = [
+	"/v1/vectors/upsert",
+	"/v1/vectors/upsert_binary",
+];
+
+function isIdempotencyKeyedRequest(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): boolean {
+	if (requestMethod(input, init) !== "POST") return false;
+	const pathname = requestPathname(input);
+	return (
+		pathname !== null &&
+		IDEMPOTENT_POST_PATHS.some((path) => pathname.endsWith(path))
+	);
+}
+
+/**
+ * Attach a fresh Idempotency-Key, keeping one already set. Mutates `init`,
+ * which a replay resends verbatim, so both attempts carry the same key. An
+ * init without headers is left alone: `init.headers` replaces a `Request`'s
+ * own headers wholesale, so adding them to a bare init could silently drop
+ * the API key.
+ */
+function ensureIdempotencyKey(init: RequestInit): void {
+	const headers = init.headers;
+	if (typeof Headers !== "undefined" && headers instanceof Headers) {
+		if (!headers.has(IDEMPOTENCY_KEY_HEADER)) {
+			headers.set(IDEMPOTENCY_KEY_HEADER, toHex(randomBytes(16)));
+		}
+	} else if (Array.isArray(headers)) {
+		if (!headers.some(([name]) => name.toLowerCase() === "idempotency-key")) {
+			headers.push([IDEMPOTENCY_KEY_HEADER, toHex(randomBytes(16))]);
+		}
+	} else if (headers !== undefined) {
+		const record = headers as Record<string, string>;
+		const present = Object.keys(record).some(
+			(name) => name.toLowerCase() === "idempotency-key",
+		);
+		if (!present) {
+			record[IDEMPOTENCY_KEY_HEADER] = toHex(randomBytes(16));
+		}
+	}
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
@@ -181,9 +245,13 @@ export class CyborgDB {
 		// Replay a request once when a kept-alive connection dropped mid-request.
 		// The server may still be executing the first attempt, so this is safe
 		// only for idempotent operations (see REPLAYABLE_POST_PATHS); streaming
-		// bodies can't be resent.
+		// bodies can't be resent. Upserts additionally carry an Idempotency-Key
+		// so the service can share one execution between the two attempts.
 		const transport = fetchApi ?? globalThis.fetch.bind(globalThis);
 		const replayOnDroppedConnection: typeof fetch = async (url, init) => {
+			if (init && isIdempotencyKeyedRequest(url, init)) {
+				ensureIdempotencyKey(init);
+			}
 			try {
 				return await transport(url, init);
 			} catch (error) {

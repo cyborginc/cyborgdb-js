@@ -166,6 +166,47 @@ describe("replay on dropped connection", () => {
 		}
 	});
 
+	it("sends an Idempotency-Key on upserts, reusing it only for the replay", async () => {
+		const upsertKeys: Array<string | undefined> = [];
+		const readKeys: Array<string | undefined> = [];
+		const srv = await serve((_attempt, req, res) => {
+			if (req.url?.endsWith("/v1/indexes/describe")) {
+				readKeys.push(req.headers["idempotency-key"] as string | undefined);
+				res.writeHead(200, { "Content-Type": "application/json" });
+				res.end(describeBody(4));
+				return;
+			}
+			upsertKeys.push(req.headers["idempotency-key"] as string | undefined);
+			if (upsertKeys.length === 1) {
+				req.socket.destroy();
+				return;
+			}
+			res.writeHead(200, { "Content-Type": "application/json" });
+			res.end(JSON.stringify({ status: "success", message: "ok" }));
+		});
+		try {
+			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
+			const index = await client.loadIndex({
+				indexName: "idx",
+				indexKey: new Uint8Array(32),
+			});
+			await index.upsert({ ids: ["a"], vectors: new Float32Array(4) });
+			await index.upsert({ ids: ["b"], vectors: new Float32Array(4) });
+
+			// Reads never carry a key.
+			expect(readKeys).toEqual([undefined]);
+			// First attempt, its replay, then the second upsert call.
+			expect(upsertKeys).toHaveLength(3);
+			// The service accepts only ^[A-Za-z0-9._:-]{1,128}$.
+			expect(upsertKeys[0]).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+			expect(upsertKeys[1]).toBe(upsertKeys[0]);
+			expect(upsertKeys[2]).toMatch(/^[A-Za-z0-9._:-]{1,128}$/);
+			expect(upsertKeys[2]).not.toBe(upsertKeys[0]);
+		} finally {
+			await srv.close();
+		}
+	});
+
 	it("replays a large binary upsert when an idle kept-alive connection drops mid-request", async () => {
 		// An idle socket outliving `keepAliveTimeout` alone can't reproduce the
 		// EPIPE: the client sees the FIN while idle and reconnects. The failure
