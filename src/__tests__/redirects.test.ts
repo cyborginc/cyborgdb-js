@@ -80,8 +80,8 @@ describe("redirects", () => {
 	});
 });
 
-test("a refused redirect's body is released, so the connection is reused", async () => {
-	const sockets = new Set<unknown>();
+test("a refused redirect's body is released, so no connection is left open", async () => {
+	const open = new Set<import("node:net").Socket>();
 	// A body large enough that undici can't have read it all ahead of time.
 	const body = "x".repeat(1 << 20);
 	const server = createServer((_req, res) => {
@@ -91,7 +91,10 @@ test("a refused redirect's body is released, so the connection is reused", async
 		});
 		res.end(body);
 	});
-	server.on("connection", (socket) => sockets.add(socket));
+	server.on("connection", (socket) => {
+		open.add(socket);
+		socket.on("close", () => open.delete(socket));
+	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	try {
 		const { port } = server.address() as AddressInfo;
@@ -102,7 +105,11 @@ test("a refused redirect's body is released, so the connection is reused", async
 		for (let i = 0; i < 3; i++) {
 			await expect(client.listIndexes()).rejects.toBeInstanceOf(CyborgDBError);
 		}
-		expect(sockets.size).toBe(1);
+		// A released body frees its socket; an unread one holds it open.
+		for (let waited = 0; open.size > 0 && waited < 2000; waited += 50) {
+			await new Promise((r) => setTimeout(r, 50));
+		}
+		expect(open.size).toBe(0);
 	} finally {
 		server.closeAllConnections();
 		server.close();
