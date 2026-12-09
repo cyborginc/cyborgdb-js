@@ -79,3 +79,32 @@ describe("redirects", () => {
 		expect(followed).toBe(false);
 	});
 });
+
+test("a refused redirect's body is released, so the connection is reused", async () => {
+	const sockets = new Set<unknown>();
+	// A body large enough that undici can't have read it all ahead of time.
+	const body = "x".repeat(1 << 20);
+	const server = createServer((_req, res) => {
+		res.writeHead(307, {
+			Location: "http://localhost:1/v1/indexes/list",
+			"Content-Length": String(body.length),
+		});
+		res.end(body);
+	});
+	server.on("connection", (socket) => sockets.add(socket));
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const { port } = server.address() as AddressInfo;
+		const client = new CyborgDB({
+			baseUrl: `http://127.0.0.1:${port}`,
+			apiKey: "k",
+		});
+		for (let i = 0; i < 3; i++) {
+			await expect(client.listIndexes()).rejects.toBeInstanceOf(CyborgDBError);
+		}
+		expect(sockets.size).toBe(1);
+	} finally {
+		server.closeAllConnections();
+		server.close();
+	}
+});

@@ -157,6 +157,14 @@ export class CyborgDB {
 				const target = res.headers.get("location") ?? "another URL";
 				(res as unknown as { parsedBody?: unknown }).parsedBody =
 					`refusing to follow a redirect to ${target}: check the client's base URL`;
+				// Nothing reads a refused redirect's body, and undici holds the
+				// connection until the body is consumed or cancelled. Go's
+				// net/http closes it and py's clients read it, the same release.
+				try {
+					await res.body?.cancel();
+				} catch {
+					// Already closed or errored: nothing left to release.
+				}
 				return res;
 			}
 			if (!res.ok) {
