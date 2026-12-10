@@ -13,10 +13,10 @@ import type { DefaultApi } from "../apis/DefaultApi";
 import { EncryptedIndex } from "../encryptedIndex";
 
 // Build an EncryptedIndex whose API layer echoes a fixed `contents` wire value
-// back from getVectorsV1VectorsGetPost — i.e. exactly what the service stores.
+// back from getVectors — i.e. exactly what the service stores.
 function indexReturningContents(wireContents: string): EncryptedIndex {
 	const fakeApi = {
-		getVectorsV1VectorsGetPost: async () => ({
+		getVectors: async () => ({
 			results: [{ id: "doc-1", contents: wireContents }],
 		}),
 	} as unknown as DefaultApi;
