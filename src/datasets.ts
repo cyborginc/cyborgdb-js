@@ -22,8 +22,8 @@
  */
 
 import { decodeUtf8, sha256Hex } from "./bytes";
-import type { VectorItem } from "./models";
 import { optionalNodeBuiltin } from "./nodeInterop";
+import type { VectorItem } from "./types";
 
 /**
  * Base URL for hosted sample datasets (public-read S3 bucket).

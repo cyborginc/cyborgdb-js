@@ -1,11 +1,11 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { EncryptedIndex, QueryResultItem } from "../index";
-import type { Results } from "../models/Results";
+import type { QueryResponseResults } from "../models/QueryResponseResults";
 
 /** Extract flat array of QueryResultItem from query response results. */
 export function flattenResults(
-	results: Results | QueryResultItem[] | QueryResultItem[][],
+	results: QueryResponseResults | QueryResultItem[] | QueryResultItem[][],
 ): QueryResultItem[] {
 	if (!results) return [];
 	if (

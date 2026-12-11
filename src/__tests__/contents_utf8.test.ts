@@ -14,11 +14,11 @@ function recordingIndex() {
 		binary: [],
 	};
 	const fakeApi = {
-		upsertVectorsV1VectorsUpsertPost: async (args: unknown) => {
+		upsertVectors: async (args: unknown) => {
 			calls.json.push(args);
 			return { status: "success", message: "ok" };
 		},
-		upsertVectorsBinaryV1VectorsUpsertBinaryPost: async (args: unknown) => {
+		upsertVectorsBinary: async (args: unknown) => {
 			calls.binary.push(args);
 			return { status: "success", message: "ok" };
 		},

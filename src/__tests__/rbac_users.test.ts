@@ -388,21 +388,35 @@ describe("user management on an SDK-supplied-key index", () => {
 		method?: string;
 		url?: string;
 		headers: IncomingHttpHeaders;
+		body: string;
 	}[] = [];
 	let baseUrl: string;
 	let close: () => Promise<void>;
 
 	beforeAll(async () => {
 		const server = createServer((req, res) => {
-			seen.push({ method: req.method, url: req.url, headers: req.headers });
-			res.writeHead(200, { "Content-Type": "application/json" });
-			if (req.url === "/v1/indexes/describe") {
-				res.end(JSON.stringify({ index_name: "idx", dimension: DIMENSION }));
-			} else if (req.method === "GET") {
-				res.end(JSON.stringify({ users: [] }));
-			} else {
-				res.end("{}");
-			}
+			let body = "";
+			req.on("data", (chunk) => {
+				body += chunk;
+			});
+			req.on("end", () => {
+				seen.push({
+					method: req.method,
+					url: req.url,
+					headers: req.headers,
+					body,
+				});
+				res.writeHead(200, { "Content-Type": "application/json" });
+				if (req.url === "/v1/indexes/describe") {
+					res.end(JSON.stringify({ index_name: "idx", dimension: DIMENSION }));
+				} else if (req.method === "GET") {
+					res.end(JSON.stringify({ users: [] }));
+				} else if (req.method === "POST") {
+					res.end(JSON.stringify({ user_id: "u1", api_key: "cdbk_x" }));
+				} else {
+					res.end("{}");
+				}
+			});
 		});
 		await new Promise<void>((resolve) =>
 			server.listen(0, "127.0.0.1", resolve),
@@ -423,6 +437,18 @@ describe("user management on an SDK-supplied-key index", () => {
 
 	const lastRequest = () => seen[seen.length - 1];
 
+	it("createUser sends the index key as X-Index-Key", async () => {
+		const out = await (await load(indexKey)).createUser({
+			permissions: ["read"],
+		});
+		expect(out).toEqual({ userId: "u1", apiKey: "cdbk_x" });
+		expect(lastRequest().method).toBe("POST");
+		expect(lastRequest().url).toBe("/v1/indexes/idx/users");
+		expect(lastRequest().headers["x-index-key"]).toBe(indexKeyHex);
+		// The service rejects index_key in the create body.
+		expect(JSON.parse(lastRequest().body)).toEqual({ permissions: ["read"] });
+	});
+
 	it("listUsers sends the index key as X-Index-Key", async () => {
 		await (await load(indexKey)).listUsers();
 		expect(lastRequest().url).toBe("/v1/indexes/idx/users");
@@ -437,6 +463,9 @@ describe("user management on an SDK-supplied-key index", () => {
 
 	it("omits X-Index-Key on a KMS-backed index", async () => {
 		const index = await load();
+		await index.createUser({ permissions: ["read"] });
+		expect(lastRequest().headers["x-index-key"]).toBeUndefined();
+		expect(JSON.parse(lastRequest().body)).toEqual({ permissions: ["read"] });
 		await index.listUsers();
 		expect(lastRequest().headers["x-index-key"]).toBeUndefined();
 		await index.deleteUser({ userId: "u1" });
