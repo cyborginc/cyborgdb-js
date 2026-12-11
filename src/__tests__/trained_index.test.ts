@@ -240,6 +240,7 @@ describe("trained index (approximate search)", () => {
 	});
 
 	it("names rerankMult in the ceiling error", async () => {
+		// Fixed by cyborgdb-core#2401.
 		await expect(
 			index.query({ queryVectors: queries[0], topK: 5000, rerankMult: 4 }),
 		).rejects.toThrow(/rerank_mult|rerankMult/);

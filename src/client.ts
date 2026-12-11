@@ -1,7 +1,11 @@
 import { DefaultApi } from "./apis/DefaultApi";
 import { randomBytes, toHex } from "./bytes";
 import { EncryptedIndex } from "./encryptedIndex";
-import { CyborgDBValidationError, handleApiError } from "./errors";
+import {
+	CyborgDBValidationError,
+	handleApiError,
+	isDroppedConnectionError,
+} from "./errors";
 import { createInsecureFetch } from "./insecureFetch";
 import type {
 	CreateIndexRequest,
@@ -54,6 +58,105 @@ function assertValidBaseUrl(baseUrl: string): void {
 		throw new CyborgDBValidationError(
 			`Invalid baseUrl: ${JSON.stringify(baseUrl)} must use the http or https scheme`,
 		);
+	}
+}
+
+/**
+ * POST endpoints safe to send twice (reads and upserts). Others —
+ * create/train/delete/users — could re-execute on replay.
+ */
+const REPLAYABLE_POST_PATHS = [
+	"/v1/vectors/upsert",
+	"/v1/vectors/upsert_binary",
+	"/v1/vectors/query",
+	"/v1/vectors/query_binary",
+	"/v1/vectors/query_metadata",
+	"/v1/vectors/get",
+	"/v1/vectors/list_ids",
+	"/v1/vectors/num_vectors",
+	"/v1/indexes/describe",
+];
+
+function requestMethod(input: RequestInfo | URL, init?: RequestInit): string {
+	return (
+		init?.method ?? (input instanceof Request ? input.method : "GET")
+	).toUpperCase();
+}
+
+function requestPathname(input: RequestInfo | URL): string | null {
+	const href =
+		typeof input === "string"
+			? input
+			: input instanceof URL
+				? input.href
+				: input.url;
+	try {
+		return new URL(href).pathname;
+	} catch {
+		return null;
+	}
+}
+
+function isReplayableRequest(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): boolean {
+	const method = requestMethod(input, init);
+	if (method === "GET" || method === "HEAD") return true;
+	if (method !== "POST") return false;
+	const pathname = requestPathname(input);
+	return (
+		pathname !== null &&
+		REPLAYABLE_POST_PATHS.some((path) => pathname.endsWith(path))
+	);
+}
+
+/**
+ * The service dedups retried upserts by `Idempotency-Key`: a replay with the
+ * first attempt's key shares its execution instead of re-running the upsert.
+ */
+const IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+
+const IDEMPOTENT_POST_PATHS = [
+	"/v1/vectors/upsert",
+	"/v1/vectors/upsert_binary",
+];
+
+function isIdempotencyKeyedRequest(
+	input: RequestInfo | URL,
+	init?: RequestInit,
+): boolean {
+	if (requestMethod(input, init) !== "POST") return false;
+	const pathname = requestPathname(input);
+	return (
+		pathname !== null &&
+		IDEMPOTENT_POST_PATHS.some((path) => pathname.endsWith(path))
+	);
+}
+
+/**
+ * Attach a fresh Idempotency-Key, keeping one already set. Mutates `init`,
+ * which a replay resends verbatim, so both attempts share the key. A bare
+ * init is left alone — setting `init.headers` would mask a `Request`'s own.
+ */
+function ensureIdempotencyKey(init: RequestInit): void {
+	const headers = init.headers;
+	if (typeof Headers !== "undefined" && headers instanceof Headers) {
+		if (!headers.has(IDEMPOTENCY_KEY_HEADER)) {
+			headers.set(IDEMPOTENCY_KEY_HEADER, toHex(randomBytes(16)));
+		}
+	} else if (Array.isArray(headers)) {
+		if (!headers.some(([name]) => name.toLowerCase() === "idempotency-key")) {
+			headers.push([IDEMPOTENCY_KEY_HEADER, toHex(randomBytes(16))]);
+		}
+	} else if (headers !== undefined) {
+		const record = headers as Record<string, string>;
+		const present = Object.keys(record).some(
+			(name) => name.toLowerCase() === "idempotency-key",
+		);
+		if (!present) {
+			record[IDEMPOTENCY_KEY_HEADER] = toHex(randomBytes(16));
+		}
 	}
 }
 
@@ -134,6 +237,32 @@ export class CyborgDB {
 			console.warn("SSL verification disabled in Node.js environment");
 		}
 
+		// Replay a request once when a kept-alive connection dropped mid-request.
+		// The server may still be executing the first attempt, so this is safe
+		// only for idempotent operations (see REPLAYABLE_POST_PATHS); streaming
+		// bodies can't be resent.
+		const transport = fetchApi ?? globalThis.fetch.bind(globalThis);
+		const replayOnDroppedConnection: typeof fetch = async (url, init) => {
+			if (init && isIdempotencyKeyedRequest(url, init)) {
+				ensureIdempotencyKey(init);
+			}
+			try {
+				return await transport(url, init);
+			} catch (error) {
+				const bodyIsStream =
+					typeof ReadableStream !== "undefined" &&
+					init?.body instanceof ReadableStream;
+				if (
+					bodyIsStream ||
+					!isReplayableRequest(url, init) ||
+					!isDroppedConnectionError(error)
+				) {
+					throw error;
+				}
+				return transport(url, init);
+			}
+		};
+
 		// Pre-read the body of non-2xx responses and stash it on the Response,
 		// parsed when it is JSON and as text otherwise.  The generated runtime
 		// throws a `ResponseError` whose `response.body` is a `ReadableStream`,
@@ -146,7 +275,7 @@ export class CyborgDB {
 		// redirects its API, so a 3xx means the base URL or something in front
 		// of the service is misconfigured; it is raised as an error naming the
 		// target. cyborgdb-py and cyborgdb-go refuse redirects the same way.
-		const inner = fetchApi ?? globalThis.fetch.bind(globalThis);
+		const inner = replayOnDroppedConnection;
 		fetchApi = async (url: RequestInfo | URL, init?: RequestInit) => {
 			const res = await inner(url, { ...init, redirect: "manual" });
 			if (
