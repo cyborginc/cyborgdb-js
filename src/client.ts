@@ -6,7 +6,7 @@ import { createInsecureFetch } from "./insecureFetch";
 import type {
 	CreateIndexRequest,
 	CreateIndexRequestStoragePrecisionEnum,
-	IndexInfoResponseModel,
+	IndexInfo,
 	IndexOperationRequest,
 	MetadataFieldPolicy,
 } from "./models";
@@ -139,9 +139,34 @@ export class CyborgDB {
 		// throws a `ResponseError` whose `response.body` is a `ReadableStream`,
 		// so `handleApiError` can't recover the server's `detail` synchronously
 		// without this.
+		//
+		// Redirects are never followed. Fetch drops only `Authorization` on a
+		// cross-origin redirect, so X-API-Key, X-Index-Key and (on a 307/308)
+		// an `index_key` body would reach wherever it points. The service never
+		// redirects its API, so a 3xx means the base URL or something in front
+		// of the service is misconfigured; it is raised as an error naming the
+		// target. cyborgdb-py and cyborgdb-go refuse redirects the same way.
 		const inner = fetchApi ?? globalThis.fetch.bind(globalThis);
 		fetchApi = async (url: RequestInfo | URL, init?: RequestInit) => {
-			const res = await inner(url, init);
+			const res = await inner(url, { ...init, redirect: "manual" });
+			if (
+				res.type === "opaqueredirect" ||
+				(res.status >= 300 && res.status < 400)
+			) {
+				// Browsers hide an opaque redirect's status and Location.
+				const target = res.headers.get("location") ?? "another URL";
+				(res as unknown as { parsedBody?: unknown }).parsedBody =
+					`refusing to follow a redirect to ${target}: check the client's base URL`;
+				// Nothing reads a refused redirect's body, and undici holds the
+				// connection until the body is consumed or cancelled. Go's
+				// net/http closes it and py's clients read it, the same release.
+				try {
+					await res.body?.cancel();
+				} catch {
+					// Already closed or errored: nothing left to release.
+				}
+				return res;
+			}
 			if (!res.ok) {
 				try {
 					const text = await res.clone().text();
@@ -179,7 +204,7 @@ export class CyborgDB {
 	 */
 	async listIndexes(): Promise<string[]> {
 		try {
-			const response = await this.api.listIndexesV1IndexesListGet();
+			const response = await this.api.listIndexes();
 			return response.indexes || [];
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -299,7 +324,7 @@ export class CyborgDB {
 				...(bm25B !== undefined && { bm25B }),
 			};
 
-			await this.api.createIndexV1IndexesCreatePost({
+			await this.api.createIndex({
 				createIndexRequest: createRequest,
 			});
 			return new EncryptedIndex(indexName, indexKey, this.api);
@@ -342,7 +367,7 @@ export class CyborgDB {
 	private async describeIndex(
 		indexName: string,
 		indexKey?: Uint8Array,
-	): Promise<IndexInfoResponseModel> {
+	): Promise<IndexInfo> {
 		try {
 			// Convert binary key to hex string format expected by API. Omit it
 			// entirely for fully-KMS-managed indexes (server resolves the KEK).
@@ -355,7 +380,7 @@ export class CyborgDB {
 			};
 
 			// Make API call to retrieve comprehensive index information
-			const apiResponse = await this.api.getIndexInfoV1IndexesDescribePost({
+			const apiResponse = await this.api.describeIndex({
 				indexOperationRequest: request,
 			});
 
@@ -430,8 +455,7 @@ export class CyborgDB {
 	 */
 	async getTrainingStatus(): Promise<TrainingStatus> {
 		try {
-			const response =
-				await this.api.getTrainingStatusV1IndexesTrainingStatusGet();
+			const response = await this.api.getTrainingStatus();
 			// The service also reports its worker and queue internals; those
 			// stay out of the public API.
 			return {
@@ -449,7 +473,7 @@ export class CyborgDB {
 	 */
 	async listEmbeddingModels(): Promise<EmbeddingModel[]> {
 		try {
-			const response = await this.api.listEmbeddingModelsV1EmbeddingModelsGet();
+			const response = await this.api.listEmbeddingModels();
 			return (response.models ?? []).map(
 				({ name, revision, dimension, maxSeqLength, normalize }) => ({
 					name,
@@ -470,7 +494,7 @@ export class CyborgDB {
 	 */
 	async getHealth(): Promise<HealthResponse> {
 		try {
-			const response = await this.api.healthCheckV1HealthGet();
+			const response = await this.api.healthCheck();
 			return response as HealthResponse;
 		} catch (error: unknown) {
 			handleApiError(error);

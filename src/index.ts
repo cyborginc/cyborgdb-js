@@ -9,6 +9,8 @@
  * Import it from `cyborgdb/integrations/langchain` instead.
  */
 
+import type { QueryRequest } from "./models";
+
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const VERSION = require("../package.json").version;
 
@@ -38,23 +40,29 @@ export {
 	CyborgDBTransportError,
 	CyborgDBValidationError,
 } from "./errors";
+// The contract dropped FastAPI's `...Model` suffixes and merged the batch query
+// shape into QueryRequest (queryVectors takes one vector or a list of them).
+// The old names stay exported so code written against them keeps compiling.
+export type {
+	ErrorResponse as ErrorResponseModel,
+	GetResponse as GetResponseModel,
+} from "./models";
+export type BatchQueryRequest = Omit<QueryRequest, "queryVectors"> & {
+	queryVectors: number[][];
+};
 // Export commonly used types and interfaces
 export {
-	BatchQueryRequest,
 	BM25Config,
 	CreateIndexRequest,
 	DeleteRequest,
-	ErrorResponseModel,
 	FieldError,
 	GetRequest,
-	GetResponseModel,
 	IndexOperationRequest,
 	MetadataFieldPolicy,
 	MetadataResult,
 	QueryResultItem,
 	TrainRequest,
 	UpsertRequest,
-	VectorItem,
 } from "./models";
 // Export custom strongly-typed interfaces
 export {
@@ -78,5 +86,6 @@ export {
 	TrainingStatus,
 	TrainResponse,
 	UpsertResponse,
+	VectorItem,
 	VectorMetadata,
 } from "./types";
