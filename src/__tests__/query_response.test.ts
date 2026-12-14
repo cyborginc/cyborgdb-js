@@ -22,8 +22,8 @@ beforeAll(async () => {
 		req.on("data", (c) => chunks.push(c));
 		req.on("end", () => {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			if (req.url === "/v1/indexes/describe") {
-				res.end(JSON.stringify({ index_name: "idx", dimension: 2 }));
+			if (req.url === "/v1/collections/describe") {
+				res.end(JSON.stringify({ collection_name: "idx", dimension: 2 }));
 				return;
 			}
 			const body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
@@ -44,9 +44,9 @@ afterAll(async () => {
 });
 
 const load = () =>
-	new Client({ baseUrl, apiKey: "k" }).loadIndex({
-		indexName: "idx",
-		indexKey: new Uint8Array(32),
+	new Client({ baseUrl, apiKey: "k" }).loadCollection({
+		collectionName: "idx",
+		encryptionKey: new Uint8Array(32),
 	});
 
 test("a single query returns a flat list of typed items", async () => {

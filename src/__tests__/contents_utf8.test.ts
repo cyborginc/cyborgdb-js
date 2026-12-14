@@ -1,12 +1,12 @@
 /**
- * Contents are UTF-8 text over the service: upsert sends bytes as their UTF-8
- * text rather than base64, and rejects contents with no UTF-8 form before any
+ * Documents are UTF-8 text over the service: upsert sends bytes as their UTF-8
+ * text rather than base64, and rejects a document with no UTF-8 form before any
  * request is made. Runs offline against a fake API layer.
  */
 import { describe, expect, it } from "@jest/globals";
-import type { DefaultApi } from "../apis/DefaultApi";
-import { EncryptedIndex } from "../encryptedIndex";
+import { Collection } from "../encryptedIndex";
 import { CyborgDBValidationError } from "../errors";
+import type { ServiceApis } from "../serviceApis";
 
 function recordingIndex() {
 	const calls: { json: unknown[]; binary: unknown[] } = {
@@ -14,27 +14,29 @@ function recordingIndex() {
 		binary: [],
 	};
 	const fakeApi = {
-		upsertVectors: async (args: unknown) => {
-			calls.json.push(args);
-			return { status: "success", message: "ok" };
+		vectors: {
+			upsertVectors: async (args: unknown) => {
+				calls.json.push(args);
+				return { status: "success", message: "ok" };
+			},
+			upsertVectorsBinary: async (args: unknown) => {
+				calls.binary.push(args);
+				return { status: "success", message: "ok" };
+			},
 		},
-		upsertVectorsBinary: async (args: unknown) => {
-			calls.binary.push(args);
-			return { status: "success", message: "ok" };
-		},
-	} as unknown as DefaultApi;
+	} as unknown as ServiceApis;
 	return {
-		index: new EncryptedIndex("idx", new Uint8Array(32), fakeApi),
+		index: new Collection("idx", new Uint8Array(32), fakeApi),
 		calls,
 	};
 }
 
-function sentContents(call: unknown): unknown {
-	return (call as { upsertRequest: { items: { contents?: unknown }[] } })
-		.upsertRequest.items[0].contents;
+function sentDocument(call: unknown): unknown {
+	return (call as { upsertRequest: { items: { document?: unknown }[] } })
+		.upsertRequest.items[0].document;
 }
 
-describe("upsert sends contents as UTF-8 text", () => {
+describe("upsert sends documents as UTF-8 text", () => {
 	it("sends bytes as their text, not base64", async () => {
 		const { index, calls } = recordingIndex();
 		await index.upsert({
@@ -42,11 +44,11 @@ describe("upsert sends contents as UTF-8 text", () => {
 				{
 					id: "a",
 					vector: [1, 0],
-					contents: new TextEncoder().encode("alpha"),
+					document: new TextEncoder().encode("alpha"),
 				},
 			],
 		});
-		expect(sentContents(calls.json[0])).toBe("alpha");
+		expect(sentDocument(calls.json[0])).toBe("alpha");
 	});
 
 	it("keeps multi-byte text and a leading BOM", async () => {
@@ -54,27 +56,27 @@ describe("upsert sends contents as UTF-8 text", () => {
 		const text = "\ufeffcafé 日本 😀";
 		await index.upsert({
 			items: [
-				{ id: "a", vector: [1, 0], contents: new TextEncoder().encode(text) },
+				{ id: "a", vector: [1, 0], document: new TextEncoder().encode(text) },
 			],
 		});
-		expect(sentContents(calls.json[0])).toBe(text);
+		expect(sentDocument(calls.json[0])).toBe(text);
 	});
 
 	it("passes well-formed strings through unchanged", async () => {
 		const { index, calls } = recordingIndex();
 		await index.upsert({
-			items: [{ id: "a", vector: [1, 0], contents: "hello 😀" }],
+			items: [{ id: "a", vector: [1, 0], document: "hello 😀" }],
 		});
-		expect(sentContents(calls.json[0])).toBe("hello 😀");
+		expect(sentDocument(calls.json[0])).toBe("hello 😀");
 	});
 
 	it.each([
 		["an empty string", ""],
 		["empty bytes", new Uint8Array(0)],
-	])("sends %s as an empty string", async (_name, contents) => {
+	])("sends %s as an empty string", async (_name, document) => {
 		const { index, calls } = recordingIndex();
-		await index.upsert({ items: [{ id: "a", vector: [1, 0], contents }] });
-		expect(sentContents(calls.json[0])).toBe("");
+		await index.upsert({ items: [{ id: "a", vector: [1, 0], document }] });
+		expect(sentDocument(calls.json[0])).toBe("");
 	});
 
 	it("sends an empty string as an empty string on the binary path", async () => {
@@ -82,17 +84,17 @@ describe("upsert sends contents as UTF-8 text", () => {
 		await index.upsert({
 			ids: ["a"],
 			vectors: new Float32Array([1, 0]),
-			contents: [""],
+			documents: [""],
 		});
 		const sent = calls.binary[0] as {
-			binaryUpsertRequest: { batch: { contents?: unknown[] } };
+			binaryUpsertRequest: { batch: { document?: unknown[] } };
 		};
-		expect(sent.binaryUpsertRequest.batch.contents).toEqual([""]);
+		expect(sent.binaryUpsertRequest.batch.document).toEqual([""]);
 	});
 });
 
-describe("upsert rejects contents that are not valid UTF-8", () => {
-	const cases: [string, Parameters<EncryptedIndex["upsert"]>[0]][] = [
+describe("upsert rejects documents that are not valid UTF-8", () => {
+	const cases: [string, Parameters<Collection["upsert"]>[0]][] = [
 		[
 			"bytes",
 			{
@@ -100,18 +102,22 @@ describe("upsert rejects contents that are not valid UTF-8", () => {
 					{
 						id: "a",
 						vector: [1, 0],
-						contents: new Uint8Array([0x61, 0xff, 0x62]),
+						document: new Uint8Array([0x61, 0xff, 0x62]),
 					},
 				],
 			},
 		],
 		[
 			"a string with a lone surrogate",
-			{ items: [{ id: "a", vector: [1, 0], contents: "a\udcffb" }] },
+			{ items: [{ id: "a", vector: [1, 0], document: "a\udcffb" }] },
 		],
 		[
 			"binary path with a lone surrogate",
-			{ ids: ["a"], vectors: new Float32Array([1, 0]), contents: ["a\ud800b"] },
+			{
+				ids: ["a"],
+				vectors: new Float32Array([1, 0]),
+				documents: ["a\ud800b"],
+			},
 		],
 	];
 

@@ -13,7 +13,7 @@
  */
 
 /**
- * Query vector, or a list of them for a batch. The response mirrors the request: a flat result list for a single vector, a list of lists for a batch.
+ * Query vector, or a list of them for a batch. The response mirrors the request: a flat result list for a single vector, a list of lists for a batch. Send exactly one of `query_vectors` and `query_document`.
  * @export
  * @interface QueryRequestQueryVectors
  */

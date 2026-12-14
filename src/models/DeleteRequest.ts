@@ -13,23 +13,23 @@
  */
 
 /**
- * Request model for deleting vectors from the encrypted index.
+ * Request model for deleting vectors from the encrypted collection.
  * @export
  * @interface DeleteRequest
  */
 export interface DeleteRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof DeleteRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof DeleteRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * List of vector item IDs to be deleted.
      * @type {Array<string>}
@@ -42,7 +42,6 @@ export interface DeleteRequest {
  * Check if a given object implements the DeleteRequest interface.
  */
 export function instanceOfDeleteRequest(value: object): value is DeleteRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     if (!('ids' in value) || value['ids'] === undefined) return false;
     return true;
 }
@@ -57,8 +56,8 @@ export function DeleteRequestFromJSONTyped(json: any, ignoreDiscriminator: boole
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'ids': json['ids'],
     };
 }
@@ -74,8 +73,8 @@ export function DeleteRequestToJSONTyped(value?: DeleteRequest | null, ignoreDis
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'ids': value['ids'],
     };
 }

@@ -4,13 +4,13 @@
  * Direct port of cyborgdb-py/tests/test_kms_byok.py — same suite shape,
  * same lifecycle ordering, same assertions. See the Python file for the
  * authoritative description of the two wire encodings and the
- * `kms_name` / `index_key` strict mutex; this comment mirrors only what
+ * `kms_name` / `encryption_key` strict mutex; this comment mirrors only what
  * a JS reader needs.
  *
- *   * SDK-supplied KEK — `indexKey` alone, no `kmsName`. Persisted
+ *   * SDK-supplied KEK — `encryptionKey` alone, no `kmsName`. Persisted
  *     envelope is `provider="none"`; the SDK re-supplies the same key
  *     on every request.
- *   * KMS-managed KEK — `kmsName` alone, no `indexKey`. The service
+ *   * KMS-managed KEK — `kmsName` alone, no `encryptionKey`. The service
  *     generates the KEK, wraps it via the named registry slot, and
  *     resolves it server-side on every subsequent request.
  *
@@ -24,7 +24,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import * as dotenv from "dotenv";
-import { Client, EncryptedIndex } from "../index";
+import { Client, Collection } from "../index";
 
 dotenv.config({ path: ".env.local" });
 jest.setTimeout(120000);
@@ -99,11 +99,11 @@ function runKMSRoundTripSuite(opts: {
 
 	describe(label, () => {
 		let client: Client;
-		let indexName: string;
-		let indexKey: Uint8Array | undefined;
+		let collectionName: string;
+		let encryptionKey: Uint8Array | undefined;
 		// Shared across the ordered tests in this suite — test_01 creates
 		// it, test_03/test_04 reuse it. Mirrors `cls.index` in py.
-		let index: EncryptedIndex | undefined;
+		let index: Collection | undefined;
 
 		beforeAll(() => {
 			client = new Client({
@@ -112,14 +112,14 @@ function runKMSRoundTripSuite(opts: {
 				verifySsl: false,
 			});
 			const slug = (kmsName || "sdk").replace(/[^a-zA-Z0-9]/g, "_");
-			indexName = `test_kms_${slug}_${Math.random().toString(16).slice(2, 10)}`;
-			indexKey = needsSdkKey ? Client.generateKey() : undefined;
+			collectionName = `test_kms_${slug}_${Math.random().toString(16).slice(2, 10)}`;
+			encryptionKey = needsSdkKey ? Client.generateKey() : undefined;
 		});
 
 		afterAll(async () => {
 			if (index !== undefined) {
 				try {
-					await index.deleteIndex();
+					await index.deleteCollection();
 				} catch {
 					/* ignore */
 				}
@@ -128,51 +128,58 @@ function runKMSRoundTripSuite(opts: {
 
 		if (needsSdkKey) {
 			it("test_01_create_index_with_sdk_key", async () => {
-				index = await client.createIndex({
-					indexName,
-					indexKey,
+				index = await client.createCollection({
+					collectionName,
+					encryptionKey,
 					dimension: DIMENSION,
 					metric: "euclidean",
 				});
-				expect(index).toBeInstanceOf(EncryptedIndex);
-				expect(await index.getIndexName()).toBe(indexName);
-				// Internal-state parity with py's `self.assertEqual(index._index_key, self.index_key)`.
+				expect(index).toBeInstanceOf(Collection);
+				expect(await index.getCollectionName()).toBe(collectionName);
+				// Internal-state parity with py's `self.assertEqual(index._index_key, self.encryption_key)`.
 				// JS stores the key as hex internally; compare against the hex of the supplied bytes.
-				const expectedHex = Buffer.from(indexKey as Uint8Array).toString("hex");
-				expect((index as unknown as { indexKeyHex?: string }).indexKeyHex).toBe(
-					expectedHex,
+				const expectedHex = Buffer.from(encryptionKey as Uint8Array).toString(
+					"hex",
 				);
+				expect(
+					(index as unknown as { encryptionKeyHex?: string }).encryptionKeyHex,
+				).toBe(expectedHex);
 			});
 
 			it("test_02_load_index_with_key", async () => {
-				const loaded = await client.loadIndex({ indexName, indexKey });
-				expect(loaded).toBeInstanceOf(EncryptedIndex);
-				const expectedHex = Buffer.from(indexKey as Uint8Array).toString("hex");
+				const loaded = await client.loadCollection({
+					collectionName,
+					encryptionKey,
+				});
+				expect(loaded).toBeInstanceOf(Collection);
+				const expectedHex = Buffer.from(encryptionKey as Uint8Array).toString(
+					"hex",
+				);
 				expect(
-					(loaded as unknown as { indexKeyHex?: string }).indexKeyHex,
+					(loaded as unknown as { encryptionKeyHex?: string }).encryptionKeyHex,
 				).toBe(expectedHex);
 			});
 		} else {
 			it("test_01_create_index_kms_only", async () => {
-				index = await client.createIndex({
-					indexName,
+				index = await client.createCollection({
+					collectionName,
 					kmsName,
 					dimension: DIMENSION,
 					metric: "euclidean",
 				});
-				expect(index).toBeInstanceOf(EncryptedIndex);
-				expect(await index.getIndexName()).toBe(indexName);
+				expect(index).toBeInstanceOf(Collection);
+				expect(await index.getCollectionName()).toBe(collectionName);
 				// Keyless on the SDK side — server resolves the KEK from its envelope.
 				expect(
-					(index as unknown as { indexKeyHex?: string }).indexKeyHex,
+					(index as unknown as { encryptionKeyHex?: string }).encryptionKeyHex,
 				).toBeUndefined();
 			});
 
 			it("test_02_load_index_without_key", async () => {
-				const loaded = await client.loadIndex({ indexName });
-				expect(loaded).toBeInstanceOf(EncryptedIndex);
+				const loaded = await client.loadCollection({ collectionName });
+				expect(loaded).toBeInstanceOf(Collection);
 				expect(
-					(loaded as unknown as { indexKeyHex?: string }).indexKeyHex,
+					(loaded as unknown as { encryptionKeyHex?: string }).encryptionKeyHex,
 				).toBeUndefined();
 			});
 		}
@@ -181,9 +188,9 @@ function runKMSRoundTripSuite(opts: {
 			expect(index).toBeDefined();
 			const { items, vectors } = makeVectors();
 
-			await (index as EncryptedIndex).upsert({ items });
+			await (index as Collection).upsert({ items });
 
-			const response = await (index as EncryptedIndex).query({
+			const response = await (index as Collection).query({
 				queryVectors: vectors[0],
 				topK: 3,
 				include: ["distance", "metadata"],
@@ -202,7 +209,7 @@ function runKMSRoundTripSuite(opts: {
 
 		it("test_04_other_data_plane_methods", async () => {
 			expect(index).toBeDefined();
-			const idx = index as EncryptedIndex;
+			const idx = index as Collection;
 
 			const all = await idx.listIds();
 			expect(all.ids.length).toBeGreaterThanOrEqual(NUM_VECTORS);
@@ -252,7 +259,7 @@ describeIf(
 
 describeIf(
 	API_KEY,
-	"CyborgDB KMS BYOK — SDK-supplied KEK: indexKey alone, no kmsName",
+	"CyborgDB KMS BYOK — SDK-supplied KEK: encryptionKey alone, no kmsName",
 	() => {
 		runKMSRoundTripSuite({
 			label: "TestSDKSuppliedKEK",
@@ -268,15 +275,15 @@ describeIf(
 
 describeIf(
 	KMS_NAME_REAL,
-	"TestKMSRealRejectsSDKKey — real-provider slot rejects a caller-supplied index_key",
+	"TestKMSRealRejectsSDKKey — real-provider slot rejects a caller-supplied encryption_key",
 	() => {
 		// A real-provider slot generates the KEK itself, so supplying
-		// `indexKey` alongside `kmsName` is contradictory and the service
-		// returns 400 with `detail` matching "index_key must not be supplied
+		// `encryptionKey` alongside `kmsName` is contradictory and the service
+		// returns 400 with `detail` matching "encryption_key must not be supplied
 		// alongside …". The SDK forwards both fields untouched — the
 		// rejection is the server's call.
 		let client: Client;
-		let indexName: string;
+		let collectionName: string;
 
 		beforeAll(() => {
 			client = new Client({
@@ -289,25 +296,25 @@ describeIf(
 		afterAll(async () => {
 			// Best-effort cleanup in case the service unexpectedly created the index.
 			try {
-				const idx = await client.loadIndex({ indexName });
-				await idx.deleteIndex();
+				const idx = await client.loadCollection({ collectionName });
+				await idx.deleteCollection();
 			} catch {
 				/* ignore */
 			}
 		});
 
 		it("test_create_index_with_real_kms_and_key_is_rejected", async () => {
-			indexName = `test_kms_neg_${Math.random().toString(16).slice(2, 10)}`;
+			collectionName = `test_kms_neg_${Math.random().toString(16).slice(2, 10)}`;
 			await expect(
-				client.createIndex({
-					indexName,
-					indexKey: Client.generateKey(),
+				client.createCollection({
+					collectionName,
+					encryptionKey: Client.generateKey(),
 					kmsName: KMS_NAME_REAL,
 					dimension: DIMENSION,
 					metric: "euclidean",
 				}),
 			).rejects.toThrow(
-				/index_key must not be supplied alongside|Supply exactly one of index_key or kms_name/,
+				/encryption_key must not be supplied alongside|Supply exactly one of encryption_key or kms_name/,
 			);
 		});
 	},
@@ -323,15 +330,15 @@ describeIf(
 		// keeps the assertion precise. Mirrors py's urllib usage.
 		it("test_unknown_slot_plus_index_key_returns_mutex_400", async () => {
 			const indexKeyHex = Buffer.from(Client.generateKey()).toString("hex");
-			const res = await fetch(`${BASE_URL}/v1/indexes/create`, {
+			const res = await fetch(`${BASE_URL}/v1/collections/create`, {
 				method: "POST",
 				headers: {
 					"Content-Type": "application/json",
 					"X-API-Key": API_KEY,
 				},
 				body: JSON.stringify({
-					index_name: `test_kms_mutex_${Math.random().toString(16).slice(2, 10)}`,
-					index_key: indexKeyHex,
+					collection_name: `test_kms_mutex_${Math.random().toString(16).slice(2, 10)}`,
+					encryption_key: indexKeyHex,
 					kms_name: "definitely-not-a-registered-slot",
 					dimension: DIMENSION,
 				}),
@@ -340,7 +347,7 @@ describeIf(
 			const body = (await res.json()) as { detail?: string };
 			expect(typeof body.detail).toBe("string");
 			expect(body.detail).toMatch(
-				/index_key must not be supplied alongside|Supply exactly one of index_key or kms_name/,
+				/encryption_key must not be supplied alongside|Supply exactly one of encryption_key or kms_name/,
 			);
 		});
 	},

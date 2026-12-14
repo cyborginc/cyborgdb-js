@@ -1,6 +1,6 @@
 /**
  * `include` is checked against the service's allowlist before the request
- * is sent: `distance` / `metadata` on `query()`, `vector` / `contents` /
+ * is sent: `distance` / `metadata` on `query()`, `vector` / `document` /
  * `metadata` on `get()`. Runs against a local stand-in, so no service is
  * needed; the stand-in records which data-path requests reached it.
  */
@@ -19,8 +19,8 @@ beforeAll(async () => {
 		req.on("data", (c) => chunks.push(c));
 		req.on("end", () => {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			if (req.url === "/v1/indexes/describe") {
-				res.end(JSON.stringify({ index_name: "idx", dimension: 2 }));
+			if (req.url === "/v1/collections/describe") {
+				res.end(JSON.stringify({ collection_name: "idx", dimension: 2 }));
 				return;
 			}
 			sent.push({
@@ -49,9 +49,9 @@ beforeEach(() => {
 });
 
 const load = () =>
-	new Client({ baseUrl, apiKey: "k" }).loadIndex({
-		indexName: "idx",
-		indexKey: new Uint8Array(32),
+	new Client({ baseUrl, apiKey: "k" }).loadCollection({
+		collectionName: "idx",
+		encryptionKey: new Uint8Array(32),
 	});
 
 const queryShapes = {
@@ -61,18 +61,21 @@ const queryShapes = {
 };
 
 describe.each(Object.entries(queryShapes))("query (%s)", (_, shape) => {
-	test.each([["contents"], ["vector"], ["score"], ["distance", "contents"]])(
-		"rejects %p before sending",
-		async (...include) => {
-			const index = await load();
-			const call = index.query({ ...shape, topK: 1, include });
-			await expect(call).rejects.toThrow(CyborgDBValidationError);
-			await expect(index.query({ ...shape, topK: 1, include })).rejects.toThrow(
-				/Valid values: 'distance', 'metadata'.*index\.get\(/,
-			);
-			expect(sent).toEqual([]);
-		},
-	);
+	test.each([
+		["document"],
+		["contents"],
+		["vector"],
+		["score"],
+		["distance", "document"],
+	])("rejects %p before sending", async (...include) => {
+		const index = await load();
+		const call = index.query({ ...shape, topK: 1, include });
+		await expect(call).rejects.toThrow(CyborgDBValidationError);
+		await expect(index.query({ ...shape, topK: 1, include })).rejects.toThrow(
+			/Valid values: 'distance', 'metadata'.*collection\.get\(/,
+		);
+		expect(sent).toEqual([]);
+	});
 
 	test.each([[[]], [["distance"]], [["metadata"]], [["distance", "metadata"]]])(
 		"forwards %p",
@@ -92,12 +95,12 @@ describe.each(Object.entries(queryShapes))("query (%s)", (_, shape) => {
 });
 
 describe("get", () => {
-	test.each([["distance"], ["score"], ["Contents"]])(
+	test.each([["distance"], ["score"], ["Document"]])(
 		"rejects %p before sending",
 		async (...include) => {
 			const index = await load();
 			await expect(index.get({ ids: ["a"], include })).rejects.toThrow(
-				/Valid values: 'vector', 'contents', 'metadata'/,
+				/Valid values: 'vector', 'document', 'metadata'\./,
 			);
 			expect(sent).toEqual([]);
 		},
@@ -111,7 +114,7 @@ describe("get", () => {
 		expect(sent).toEqual([]);
 	});
 
-	test.each([[["vector"]], [["contents", "metadata"]], [[]]])(
+	test.each([[["vector"]], [["document", "metadata"]], [[]]])(
 		"forwards %p",
 		async (include) => {
 			const index = await load();

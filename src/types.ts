@@ -86,7 +86,7 @@ export interface FilterOperator {
 	 * ECMAScript regex, matched with search semantics (unanchored).
 	 *
 	 * On `query()` this resolves from the field's regex dictionary when the
-	 * index declared it `pattern: true`, and otherwise falls back to a
+	 * collection declared it `pattern: true`, and otherwise falls back to a
 	 * post-filter — same rows either way. On `queryMetadata()` there is no
 	 * fallback, so a non-pattern field is rejected.
 	 */
@@ -152,12 +152,14 @@ export interface HealthResponse {
 }
 
 /**
- * An item to upsert. The contract carries `contents` as a UTF-8 string; the
+ * An item to upsert. The contract carries `document` as a UTF-8 string; the
  * SDK also takes bytes, which it sends as their UTF-8 text and rejects before
  * the request if they are not valid UTF-8.
  */
-export interface VectorItem extends Omit<GeneratedVectorItem, "contents"> {
+export interface VectorItem extends Omit<GeneratedVectorItem, "document"> {
 	/** Text, or bytes holding UTF-8 text. */
+	document?: string | Uint8Array | ArrayBuffer | null;
+	/** @deprecated Use `document`; an item with both is rejected. */
 	contents?: string | Uint8Array | ArrayBuffer | null;
 }
 
@@ -166,14 +168,16 @@ export interface VectorItem extends Omit<GeneratedVectorItem, "contents"> {
  * Extends GetResultItemModel from models with enhanced type safety for metadata and contents
  */
 export interface GetResultItem
-	extends Omit<GeneratedGetResultItem, "metadata" | "contents"> {
+	extends Omit<GeneratedGetResultItem, "metadata" | "document"> {
 	/**
-	 * The stored content, returned verbatim as a string (if included). Contents
+	 * The stored text, returned verbatim as a string (if included). Documents
 	 * are UTF-8 text: bytes upserted as a Uint8Array come back as their UTF-8
-	 * text, and bytes that are not valid UTF-8 are rejected at upsert. Contents
-	 * upserted by SDK versions that base64-encoded bytes come back as that
+	 * text, and bytes that are not valid UTF-8 are rejected at upsert. Text
+	 * upserted by SDK versions that base64-encoded bytes comes back as that
 	 * base64 text.
 	 */
+	document?: string;
+	/** @deprecated Use `document`, which holds the same value. */
 	contents?: string;
 	/**
 	 * Metadata associated with the vector (if included)
@@ -193,7 +197,7 @@ export interface QueryResponse extends Omit<GeneratedQueryResponse, "results"> {
 }
 
 /**
- * BM25 scorer config an index reports, from `bm25()` and `describe()`.
+ * BM25 scorer config a collection reports, from `bm25()` and `describe()`.
  */
 export interface BM25Description {
 	k1: number;
@@ -202,36 +206,38 @@ export interface BM25Description {
 }
 
 /**
- * Result of `EncryptedIndex.describe()`: the index's configuration and state
+ * Result of `Collection.describe()`: the collection's configuration and state
  * from one describe call.
  */
 export interface IndexDescription {
+	collectionName: string;
+	/** @deprecated Use `collectionName`, which holds the same value. */
 	indexName: string;
 	/** Index type, for example `disk_ivf`. */
 	indexType: string;
 	/**
-	 * `0` until the first upsert when the index was created without an
+	 * `0` until the first upsert when the collection was created without an
 	 * explicit `dimension`.
 	 */
 	dimension: number;
 	metric: string;
 	storagePrecision: "float32" | "float16" | "tq12" | "tq8" | "tq6" | "tq4";
-	/** `1` until the index is trained. */
+	/** `1` until the collection is trained. */
 	nLists: number;
 	/**
-	 * `training` only while a train is running; an index waiting in the
+	 * `training` only while a train is running; a collection waiting in the
 	 * service's training queue still reports `untrained` or `trained`.
 	 */
 	trainingState: "untrained" | "training" | "trained";
 	/**
 	 * Overridden fields as `{ filterable, pattern, fullText }`, plus
 	 * `$default: { filterable: false }` under the allowlist posture. `{}` when
-	 * the index uses the default index-everything posture.
+	 * the collection uses the default index-everything posture.
 	 */
 	metadataSchema: { [field: string]: MetadataFieldPolicy };
-	/** `null` when the index has no `fullText` field. */
+	/** `null` when the collection has no `fullText` field. */
 	bm25: BM25Description | null;
-	/** Present only when the index was created with an embedding model. */
+	/** Present only when the collection was created with an embedding model. */
 	embeddingModel?: string;
 }
 
@@ -239,10 +245,18 @@ export interface IndexDescription {
  * Result of `Client.getTrainingStatus()`.
  */
 export interface TrainingStatus {
-	/** Names of the indexes training now or queued to train. */
+	/** Collections training now or queued to train. */
+	trainingCollections: string[];
+	/** Collections queued to train. */
+	queuedCollections: string[];
+	/** The collection training now, or `""` when none is. */
+	currentlyTraining: string;
+	/** Whether the service's training worker is running. */
+	workerRunning: boolean;
+	/** @deprecated Use `trainingCollections`, which holds the same names. */
 	trainingIndexes: string[];
-	/** Vector count an index must reach before its first training. */
-	retrainThreshold: number;
+	/** @deprecated Use `queuedCollections`, which holds the same names. */
+	queuedIndexes: string[];
 }
 
 /**

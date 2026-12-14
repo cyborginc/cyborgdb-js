@@ -10,11 +10,11 @@
 
 import { runInNewContext } from "node:vm";
 import { beforeEach, describe, expect, it } from "@jest/globals";
-import { DefaultApi } from "../apis/DefaultApi";
 import { coerceDatetimes } from "../datetimes";
-import { EncryptedIndex } from "../encryptedIndex";
+import { Collection } from "../encryptedIndex";
 import { CyborgDBValidationError } from "../errors";
 import { Configuration } from "../runtime";
+import { createServiceApis } from "../serviceApis";
 
 // The moments the conformance suite exercises: offset + sub-second precision.
 const WHEN = new Date("2024-05-04T03:02:01.123+02:00");
@@ -89,14 +89,14 @@ describe("Date coercion on the wire", () => {
 		);
 	}) as typeof fetch;
 
-	const api = new DefaultApi(
+	const api = createServiceApis(
 		new Configuration({
 			basePath: "http://localhost:8000",
 			fetchApi,
 			headers: { "Content-Type": "application/json" },
 		}),
 	);
-	const index = new EncryptedIndex("test_index", new Uint8Array(32), api);
+	const index = new Collection("test_index", new Uint8Array(32), api);
 
 	const lastBody = () => sent[sent.length - 1].body;
 

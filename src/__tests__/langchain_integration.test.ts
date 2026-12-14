@@ -113,12 +113,12 @@ describe("CyborgDB LangChain Integration", () => {
 		});
 
 		// Generate a key for the test index
-		const indexKey = CyborgDB.generateKey();
+		const encryptionKey = CyborgDB.generateKey();
 
 		// Create the vector store
 		vectorStore = new CyborgVectorStore(new MockEmbeddings(384), {
-			indexName: testIndexName,
-			indexKey,
+			collectionName: testIndexName,
+			encryptionKey,
 			apiKey,
 			baseUrl,
 			embedding: new MockEmbeddings(384),
@@ -132,9 +132,9 @@ describe("CyborgDB LangChain Integration", () => {
 		// Clean up: delete the test index
 		try {
 			// Access the index and delete it
-			const index = (vectorStore as any).index;
+			const index = (vectorStore as any).collection;
 			if (index) {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			}
 		} catch (error) {
 			console.error("Error cleaning up test index:", error);
@@ -328,14 +328,14 @@ describe("CyborgDB LangChain Integration", () => {
 			const texts = ["Factory text 1", "Factory text 2"];
 			const metadatas = [{ source: "factory" }, { source: "factory" }];
 
-			const indexKey = CyborgDB.generateKey();
+			const encryptionKey = CyborgDB.generateKey();
 			const store = await CyborgVectorStore.fromTexts(
 				texts,
 				metadatas,
 				new MockEmbeddings(384),
 				{
-					indexName: `factory_test_${Date.now()}`,
-					indexKey,
+					collectionName: `factory_test_${Date.now()}`,
+					encryptionKey,
 					apiKey,
 					baseUrl,
 					embedding: new MockEmbeddings(384),
@@ -349,9 +349,9 @@ describe("CyborgDB LangChain Integration", () => {
 			expect(ids.length).toBeGreaterThanOrEqual(2);
 
 			// Clean up
-			const index = (store as any).index;
+			const index = (store as any).collection;
 			if (index) {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			}
 		});
 
@@ -363,13 +363,13 @@ describe("CyborgDB LangChain Integration", () => {
 				},
 			];
 
-			const indexKey = CyborgDB.generateKey();
+			const encryptionKey = CyborgDB.generateKey();
 			const store = await CyborgVectorStore.fromDocuments(
 				documents,
 				new MockEmbeddings(384),
 				{
-					indexName: `factory_docs_${Date.now()}`,
-					indexKey,
+					collectionName: `factory_docs_${Date.now()}`,
+					encryptionKey,
 					apiKey,
 					baseUrl,
 					embedding: new MockEmbeddings(384),
@@ -380,20 +380,20 @@ describe("CyborgDB LangChain Integration", () => {
 			expect(store).toBeInstanceOf(CyborgVectorStore);
 
 			// Clean up
-			const index = (store as any).index;
+			const index = (store as any).collection;
 			if (index) {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			}
 		});
 
 		test("should create vector store from existing index", async () => {
 			// biome-ignore lint/complexity/useLiteralKeys: bracket access reaches a private member intentionally
-			const indexKey = vectorStore["indexKey"] as Uint8Array;
+			const encryptionKey = vectorStore["encryptionKey"] as Uint8Array;
 			const store = await CyborgVectorStore.fromExistingIndex(
 				new MockEmbeddings(384),
 				{
-					indexName: testIndexName,
-					indexKey,
+					collectionName: testIndexName,
+					encryptionKey,
 					apiKey,
 					baseUrl,
 					embedding: new MockEmbeddings(384),
@@ -503,8 +503,8 @@ describe("CyborgDB LangChain Integration", () => {
 
 		test("should warn when get() encounters non-string _content", async () => {
 			// Use native API to insert data with non-string _content
-			const index = (vectorStore as any).index;
-			await (vectorStore as any).initializeIndex();
+			const index = (vectorStore as any).collection;
+			await (vectorStore as any).initializeCollection();
 
 			const testId = `warning_test_${Date.now()}`;
 			const embeddings = new MockEmbeddings(384);
@@ -549,8 +549,8 @@ describe("CyborgDB LangChain Integration", () => {
 
 		test("should warn when similaritySearch() encounters non-string _content", async () => {
 			// Use native API to insert data with non-string _content
-			const index = (vectorStore as any).index;
-			await (vectorStore as any).initializeIndex();
+			const index = (vectorStore as any).collection;
+			await (vectorStore as any).initializeCollection();
 
 			const testId = `warning_search_${Date.now()}`;
 			const embeddings = new MockEmbeddings(384);
@@ -592,8 +592,8 @@ describe("CyborgDB LangChain Integration", () => {
 
 		test("should warn when similaritySearchWithScore() encounters non-string _content", async () => {
 			// Use native API to insert data with non-string _content
-			const index = (vectorStore as any).index;
-			await (vectorStore as any).initializeIndex();
+			const index = (vectorStore as any).collection;
+			await (vectorStore as any).initializeCollection();
 
 			const testId = `warning_score_${Date.now()}`;
 			const embeddings = new MockEmbeddings(384);

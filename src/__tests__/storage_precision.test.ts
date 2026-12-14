@@ -10,7 +10,7 @@
  *
  * Two layers of coverage (mirrors cyborgdb-py's tests/test_storage_precision.py):
  *
- * * Model-level (no service) — `CreateIndexRequest` exposes every valid tier on
+ * * Model-level (no service) — `CreateCollectionRequest` exposes every valid tier on
  *   its precision enum and serializes the value through to the wire dict. Unlike
  *   pydantic, the generated TS model does no runtime validation — invalid tiers
  *   are caught at compile time by the enum/union type, so the "rejects garbage"
@@ -30,11 +30,11 @@
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 import {
-	CreateIndexRequestFromJSON,
-	CreateIndexRequestStoragePrecisionEnum,
-	CreateIndexRequestToJSON,
+	CreateCollectionRequestFromJSON,
+	CreateCollectionRequestStoragePrecisionEnum,
+	CreateCollectionRequestToJSON,
 } from "../models";
 import { waitFor } from "./test-helpers";
 
@@ -76,7 +76,9 @@ const wire = (obj: unknown) => JSON.parse(JSON.stringify(obj));
 // -----------------------------------------------------------------------------
 describe("storagePrecision (model)", () => {
 	it("exposes every valid precision on the enum", () => {
-		const enumValues = Object.values(CreateIndexRequestStoragePrecisionEnum);
+		const enumValues = Object.values(
+			CreateCollectionRequestStoragePrecisionEnum,
+		);
 		for (const precision of VALID_PRECISIONS) {
 			expect(enumValues).toContain(precision);
 		}
@@ -84,17 +86,17 @@ describe("storagePrecision (model)", () => {
 
 	it("exposes the four TurboQuant tiers on the enum", () => {
 		// The quantized tiers, called out explicitly.
-		expect(CreateIndexRequestStoragePrecisionEnum.Tq12).toBe("tq12");
-		expect(CreateIndexRequestStoragePrecisionEnum.Tq8).toBe("tq8");
-		expect(CreateIndexRequestStoragePrecisionEnum.Tq6).toBe("tq6");
-		expect(CreateIndexRequestStoragePrecisionEnum.Tq4).toBe("tq4");
+		expect(CreateCollectionRequestStoragePrecisionEnum.Tq12).toBe("tq12");
+		expect(CreateCollectionRequestStoragePrecisionEnum.Tq8).toBe("tq8");
+		expect(CreateCollectionRequestStoragePrecisionEnum.Tq6).toBe("tq6");
+		expect(CreateCollectionRequestStoragePrecisionEnum.Tq4).toBe("tq4");
 	});
 
 	it("serializes every valid precision to the wire dict", () => {
 		for (const precision of VALID_PRECISIONS) {
 			const payload = wire(
-				CreateIndexRequestToJSON({
-					indexName: "idx",
+				CreateCollectionRequestToJSON({
+					collectionName: "idx",
 					storagePrecision: precision,
 				} as never),
 			);
@@ -104,19 +106,19 @@ describe("storagePrecision (model)", () => {
 
 	it("omits storage_precision when not set", () => {
 		const payload = wire(
-			CreateIndexRequestToJSON({ indexName: "idx" } as never),
+			CreateCollectionRequestToJSON({ collectionName: "idx" } as never),
 		);
 		expect(payload.storage_precision == null).toBe(true);
 	});
 
 	it("round-trips every precision through from/to JSON", () => {
 		for (const precision of VALID_PRECISIONS) {
-			const restored = CreateIndexRequestFromJSON({
-				index_name: "idx",
+			const restored = CreateCollectionRequestFromJSON({
+				collection_name: "idx",
 				storage_precision: precision,
 			});
 			expect(restored.storagePrecision).toBe(precision);
-			const payload = wire(CreateIndexRequestToJSON(restored));
+			const payload = wire(CreateCollectionRequestToJSON(restored));
 			expect(payload.storage_precision).toBe(precision);
 		}
 	});
@@ -134,7 +136,7 @@ describe("storagePrecision (integration)", () => {
 	let client: Client;
 	let vectors: number[][];
 	let ids: string[];
-	const created: EncryptedIndex[] = [];
+	const created: Collection[] = [];
 
 	async function serviceReachable(): Promise<boolean> {
 		try {
@@ -165,12 +167,10 @@ describe("storagePrecision (integration)", () => {
 		return rows;
 	}
 
-	async function buildTrainedIndex(
-		precision: Precision,
-	): Promise<EncryptedIndex> {
-		const index = await client.createIndex({
-			indexName: `sp_${precision}_${randomBytes(4).toString("hex")}`,
-			indexKey: Client.generateKey(),
+	async function buildTrainedIndex(precision: Precision): Promise<Collection> {
+		const index = await client.createCollection({
+			collectionName: `sp_${precision}_${randomBytes(4).toString("hex")}`,
+			encryptionKey: Client.generateKey(),
 			dimension: DIM,
 			metric: "cosine",
 			storagePrecision: precision,
@@ -188,10 +188,10 @@ describe("storagePrecision (integration)", () => {
 			});
 		}
 		await waitFor(
-			async () => (await index.listIds()).count === NUM_VECTORS,
+			async () => (await index.listIds()).ids.length === NUM_VECTORS,
 			`all ${NUM_VECTORS} vectors become visible to listIds`,
 		);
-		expect((await index.listIds()).count).toBe(NUM_VECTORS);
+		expect((await index.listIds()).ids.length).toBe(NUM_VECTORS);
 
 		await index.train({ nLists: N_LISTS });
 		for (let attempt = 0; attempt < 60; attempt++) {
@@ -207,7 +207,7 @@ describe("storagePrecision (integration)", () => {
 	// variable, so the only recall loss left is the storage precision's
 	// quantization — which the threshold tolerates.
 	async function assertSelfRecall(
-		index: EncryptedIndex,
+		index: Collection,
 		precision: Precision,
 		minRecall: number,
 		numProbe = 50,
@@ -257,7 +257,7 @@ describe("storagePrecision (integration)", () => {
 	afterAll(async () => {
 		for (const index of created) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}
@@ -280,9 +280,9 @@ describe("storagePrecision (integration)", () => {
 		if (!serviceUp) return;
 		// storagePrecision is orthogonal to the metric; tq4 (the most aggressive
 		// tier) is valid with a non-cosine metric too.
-		const index = await client.createIndex({
-			indexName: `sp_tq4_euclidean_${randomBytes(4).toString("hex")}`,
-			indexKey: Client.generateKey(),
+		const index = await client.createCollection({
+			collectionName: `sp_tq4_euclidean_${randomBytes(4).toString("hex")}`,
+			encryptionKey: Client.generateKey(),
 			dimension: DIM,
 			metric: "euclidean",
 			storagePrecision: "tq4",

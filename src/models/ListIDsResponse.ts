@@ -13,23 +13,17 @@
  */
 
 /**
- * Response model for listing all IDs in the index.
+ * Response model for listing all IDs in the collection.
  * @export
  * @interface ListIDsResponse
  */
 export interface ListIDsResponse {
     /**
-     * List of all item IDs in the index.
+     * List of all item IDs in the collection.
      * @type {Array<string>}
      * @memberof ListIDsResponse
      */
     ids: Array<string>;
-    /**
-     * Total number of IDs in the index.
-     * @type {number}
-     * @memberof ListIDsResponse
-     */
-    count: number;
 }
 
 /**
@@ -37,7 +31,6 @@ export interface ListIDsResponse {
  */
 export function instanceOfListIDsResponse(value: object): value is ListIDsResponse {
     if (!('ids' in value) || value['ids'] === undefined) return false;
-    if (!('count' in value) || value['count'] === undefined) return false;
     return true;
 }
 
@@ -52,7 +45,6 @@ export function ListIDsResponseFromJSONTyped(json: any, ignoreDiscriminator: boo
     return {
         
         'ids': json['ids'],
-        'count': json['count'],
     };
 }
 
@@ -68,7 +60,6 @@ export function ListIDsResponseToJSONTyped(value?: ListIDsResponse | null, ignor
     return {
         
         'ids': value['ids'],
-        'count': value['count'],
     };
 }
 

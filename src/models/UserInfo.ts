@@ -13,7 +13,7 @@
  */
 
 /**
- * Summary of a single user scoped to an index.
+ * Summary of a single user scoped to a collection.
  * @export
  * @interface UserInfo
  */

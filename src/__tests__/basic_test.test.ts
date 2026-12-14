@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 
 /**
  * Basic Integration Tests for the DiskIVF index type.
@@ -80,11 +80,11 @@ describe("DiskIVFBasicIntegrationTest", () => {
 		apiKey: CYBORGDB_API_KEY,
 		verifySsl: false,
 	});
-	let indexName: string;
-	let indexKey: Uint8Array;
+	let collectionName: string;
+	let encryptionKey: Uint8Array;
 	let dimension: number;
 	let trainData: number[][];
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	// Set up shared test data
 	beforeAll(() => {
@@ -98,27 +98,27 @@ describe("DiskIVFBasicIntegrationTest", () => {
 
 	// Set up for each test
 	beforeEach(async () => {
-		indexName = generateIndexName();
-		indexKey = generateRandomKey();
+		collectionName = generateIndexName();
+		encryptionKey = generateRandomKey();
 
 		console.log(`Creating DiskIVF index with dimension ${dimension}`);
 		console.log(`DiskIVF config: metric=${METRIC}, nLists=${N_LISTS}`);
 
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension,
 			metric: METRIC,
 		});
-		console.log(`✓ DiskIVF index created successfully: ${indexName}`);
+		console.log(`✓ DiskIVF index created successfully: ${collectionName}`);
 	}, 30000);
 
 	// Clean up after each test
 	afterEach(async () => {
 		if (index) {
 			try {
-				await index.deleteIndex();
-				console.log(`✓ Cleaned up DiskIVF index: ${indexName}`);
+				await index.deleteCollection();
+				console.log(`✓ Cleaned up DiskIVF index: ${collectionName}`);
 			} catch (error) {
 				console.error(`Error cleaning up DiskIVF index: ${error}`);
 			}
@@ -127,7 +127,7 @@ describe("DiskIVFBasicIntegrationTest", () => {
 
 	test("should create DiskIVF index successfully", async () => {
 		expect(index).toBeDefined();
-		expect(await index.getIndexName()).toBe(indexName);
+		expect(await index.getCollectionName()).toBe(collectionName);
 	});
 
 	test("should list IDs from the index", async () => {
@@ -145,9 +145,7 @@ describe("DiskIVFBasicIntegrationTest", () => {
 
 		expect(result).toBeDefined();
 		expect(result.ids).toBeDefined();
-		expect(result.count).toBeDefined();
 		expect(Array.isArray(result.ids)).toBe(true);
-		expect(result.count).toBe(5);
 		expect(result.ids.length).toBe(5);
 
 		for (const id of testIds) {
@@ -155,7 +153,7 @@ describe("DiskIVFBasicIntegrationTest", () => {
 		}
 
 		console.log(
-			`✓ listIds returned ${result.count} IDs: ${result.ids.join(", ")}`,
+			`✓ listIds returned ${result.ids.length} IDs: ${result.ids.join(", ")}`,
 		);
 	});
 
@@ -164,9 +162,7 @@ describe("DiskIVFBasicIntegrationTest", () => {
 
 		expect(result).toBeDefined();
 		expect(result.ids).toBeDefined();
-		expect(result.count).toBeDefined();
 		expect(Array.isArray(result.ids)).toBe(true);
-		expect(result.count).toBe(0);
 		expect(result.ids.length).toBe(0);
 
 		console.log("✓ listIds correctly returned empty list for empty index");
@@ -182,14 +178,13 @@ describe("DiskIVFBasicIntegrationTest", () => {
 		});
 
 		let result = await index.listIds();
-		expect(result.count).toBe(5);
+		expect(result.ids.length).toBe(5);
 
 		await index.delete({ ids: ["del1", "del2", "del3"] });
 		console.log("✓ Deleted 3 vectors from the index");
 
 		result = await index.listIds();
 
-		expect(result.count).toBe(2);
 		expect(result.ids.length).toBe(2);
 		expect(result.ids).toContain("keep1");
 		expect(result.ids).toContain("keep2");

@@ -26,12 +26,12 @@
  *     HTTP connection pool state.
  *
  *   - NoDataLeakageBetweenIndexes: Cross-index contamination from incorrect
- *     index_name routing in query requests.
+ *     collection_name routing in query requests.
  *
  *   - DeleteInOneIndexDoesntAffectOthers: Cross-index contamination from
- *     incorrect index_name routing in delete requests (write-path isolation).
+ *     incorrect collection_name routing in delete requests (write-path isolation).
  *
- *   - ConcurrentWritesToDifferentIndexes: index_name mix-up in request
+ *   - ConcurrentWritesToDifferentIndexes: collection_name mix-up in request
  *     serialization when concurrent workers target different indexes through
  *     the same shared Client.
  *
@@ -41,7 +41,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 import { flattenResults } from "./test-helpers";
 
 dotenv.config({ path: ".env.local" });
@@ -78,12 +78,12 @@ function generateRandomVectors(count: number, dimension: number): number[][] {
 async function makeIndex(
 	client: Client,
 	prefix = "conc",
-): Promise<{ index: EncryptedIndex; name: string; key: Uint8Array }> {
+): Promise<{ index: Collection; name: string; key: Uint8Array }> {
 	const name = generateUniqueName(prefix);
 	const key = generateRandomKey();
-	const index = await client.createIndex({
-		indexName: name,
-		indexKey: key,
+	const index = await client.createCollection({
+		collectionName: name,
+		encryptionKey: key,
 		dimension: DIMENSION,
 		metric: "euclidean",
 	});
@@ -91,7 +91,7 @@ async function makeIndex(
 }
 
 async function upsertBatch(
-	index: EncryptedIndex,
+	index: Collection,
 	idPrefix: string,
 	count = NUM_VECTORS,
 ): Promise<{ ids: string[]; vectors: number[][] }> {
@@ -145,7 +145,7 @@ async function waitUntil(
 
 describe("ConcurrentUpserts", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = makeClient();
@@ -154,7 +154,7 @@ describe("ConcurrentUpserts", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			/* cleanup */
 		}
@@ -162,7 +162,7 @@ describe("ConcurrentUpserts", () => {
 
 	test("concurrent upserts no data loss", async () => {
 		// 10 workers each upsert 50 vectors (500 total) through one shared
-		// EncryptedIndex. After all finish, every single ID must be present.
+		// Collection. After all finish, every single ID must be present.
 		const numWorkers = 10;
 		const allIds: string[] = [];
 		const errors: Error[] = [];
@@ -267,7 +267,7 @@ describe("ConcurrentUpserts", () => {
 
 describe("ConcurrentReadsAndWrites", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = makeClient();
@@ -281,7 +281,7 @@ describe("ConcurrentReadsAndWrites", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			/* cleanup */
 		}
@@ -470,7 +470,7 @@ describe("ConcurrentReadsAndWrites", () => {
 
 describe("ErrorIsolationUnderLoad", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = makeClient();
@@ -484,7 +484,7 @@ describe("ErrorIsolationUnderLoad", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			/* cleanup */
 		}
@@ -538,7 +538,7 @@ describe("ErrorIsolationUnderLoad", () => {
 
 describe("MultiIndexIsolation", () => {
 	let client: Client;
-	let indexes: Array<{ index: EncryptedIndex; name: string; key: Uint8Array }>;
+	let indexes: Array<{ index: Collection; name: string; key: Uint8Array }>;
 	let indexData: Record<string, Set<string>>;
 
 	beforeAll(async () => {
@@ -567,7 +567,7 @@ describe("MultiIndexIsolation", () => {
 	afterAll(async () => {
 		for (const { index } of indexes) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				/* cleanup */
 			}
@@ -649,7 +649,7 @@ describe("MultiIndexIsolation", () => {
 
 describe("ConcurrentMultiIndexWrites", () => {
 	let client: Client;
-	let indexes: Array<{ index: EncryptedIndex; name: string; key: Uint8Array }>;
+	let indexes: Array<{ index: Collection; name: string; key: Uint8Array }>;
 	const numIndexes = 5;
 
 	beforeAll(async () => {
@@ -664,7 +664,7 @@ describe("ConcurrentMultiIndexWrites", () => {
 	afterAll(async () => {
 		for (const { index } of indexes) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				/* cleanup */
 			}
@@ -741,7 +741,7 @@ describe("ConcurrentMultiIndexWrites", () => {
 
 describe("StressHighConcurrency", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = makeClient();
@@ -750,7 +750,7 @@ describe("StressHighConcurrency", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			/* cleanup */
 		}
@@ -815,7 +815,7 @@ describe("StressHighConcurrency", () => {
 describe("IndexSwitchingFromOneThread", () => {
 	let client: Client;
 	const numIndexes = 5;
-	let indexes: Array<{ index: EncryptedIndex; name: string; key: Uint8Array }>;
+	let indexes: Array<{ index: Collection; name: string; key: Uint8Array }>;
 
 	beforeAll(async () => {
 		client = makeClient();
@@ -828,7 +828,7 @@ describe("IndexSwitchingFromOneThread", () => {
 	afterAll(async () => {
 		for (const { index } of indexes) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				/* cleanup */
 			}

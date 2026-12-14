@@ -19,7 +19,7 @@ import {
 } from './GetResultItem';
 
 /**
- * Response model for retrieving multiple encrypted index items.
+ * Response model for retrieving items from an encrypted collection.
  * @export
  * @interface GetResponse
  */

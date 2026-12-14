@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
 import {
 	Client,
-	type EncryptedIndex,
+	type Collection,
 	loadSampleDataset,
 	type QueryResultItem,
 	type SampleDataset,
@@ -151,9 +151,9 @@ describe("TestUnitFlow", () => {
 	let dimension: number;
 	let nLists: number;
 	let client: Client;
-	let indexName: string;
-	let indexKey: Uint8Array;
-	let index: EncryptedIndex;
+	let collectionName: string;
+	let encryptionKey: Uint8Array;
+	let index: Collection;
 
 	beforeAll(async () => {
 		// Fetch the hosted sample dataset (downloaded from S3 on first use and
@@ -191,11 +191,11 @@ describe("TestUnitFlow", () => {
 			baseUrl: "http://localhost:8000",
 			apiKey: process.env.CYBORGDB_API_KEY || "",
 		});
-		indexName = generateUniqueName();
-		indexKey = new Uint8Array(randomBytes(32));
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		collectionName = generateUniqueName();
+		encryptionKey = new Uint8Array(randomBytes(32));
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension,
 			metric: "euclidean",
 		});
@@ -205,7 +205,7 @@ describe("TestUnitFlow", () => {
 		// Clean up the index after all tests are done
 		try {
 			if (index) {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			}
 		} catch (error) {
 			console.error(`Error during index cleanup: ${error}`);
@@ -318,7 +318,7 @@ describe("TestUnitFlow", () => {
 		const getIndicesStr = getIndices.map((i) => String(i));
 		const getResults = await index.get({
 			ids: getIndicesStr,
-			include: ["vector", "contents", "metadata"],
+			include: ["vector", "document", "metadata"],
 		});
 
 		for (let i = 0; i < getResults.length; i++) {
@@ -634,7 +634,7 @@ describe("TestUnitFlow", () => {
 		const getIndicesStr = getIndices.map((i) => String(i));
 		const getResults = await index.get({
 			ids: getIndicesStr,
-			include: ["vector", "contents", "metadata"],
+			include: ["vector", "document", "metadata"],
 		});
 
 		for (let i = 0; i < getResults.length; i++) {
@@ -699,7 +699,7 @@ describe("TestUnitFlow", () => {
 		const getIndicesStr = getIndices.map((i) => String(i));
 		const getResults = await index.get({
 			ids: getIndicesStr,
-			include: ["vector", "contents", "metadata"],
+			include: ["vector", "document", "metadata"],
 		});
 
 		expect(getResults.length).toBe(0);
@@ -728,17 +728,17 @@ describe("TestUnitFlow", () => {
 
 	test("test_17_list_indexes", async () => {
 		// LIST INDEXES
-		const indexes = await client.listIndexes();
+		const indexes = await client.listCollections();
 		expect(Array.isArray(indexes)).toBe(true);
 		expect(indexes.length).toBeGreaterThan(0);
 
 		// Check if the created index is in the list
-		expect(indexes).toContain(indexName);
+		expect(indexes).toContain(collectionName);
 	});
 
 	test("test_18_index_properties", async () => {
 		// Check if the index has the expected properties
-		expect(await index.getIndexName()).toBe(indexName);
+		expect(await index.getCollectionName()).toBe(collectionName);
 		expect(typeof (await index.getDimension())).toBe("number");
 		expect(typeof (await index.getMetric())).toBe("string");
 		expect(typeof (await index.getNLists())).toBe("number");
@@ -746,9 +746,12 @@ describe("TestUnitFlow", () => {
 
 	test("test_19_load_index", async () => {
 		// Test loading an existing index
-		const loadedIndex = await client.loadIndex({ indexName, indexKey });
+		const loadedIndex = await client.loadCollection({
+			collectionName,
+			encryptionKey,
+		});
 		expect(loadedIndex).toBeDefined();
-		expect(await loadedIndex.getIndexName()).toBe(indexName);
+		expect(await loadedIndex.getCollectionName()).toBe(collectionName);
 	});
 });
 

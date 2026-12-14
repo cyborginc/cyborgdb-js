@@ -16,8 +16,8 @@
  * import { Client, loadSampleDataset } from 'cyborgdb';
  *
  * const dataset = await loadSampleDataset();
- * const index = await client.createIndex({ indexName: 'demo', indexKey });
- * await index.upsert({ items: dataset.items });
+ * const collection = await client.createCollection({ collectionName: 'demo', encryptionKey });
+ * await collection.upsert({ items: dataset.items });
  * ```
  */
 

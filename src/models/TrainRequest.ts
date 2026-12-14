@@ -13,25 +13,25 @@
  */
 
 /**
- * Request model for training an index.
+ * Request model for training a collection.
  * @export
  * @interface TrainRequest
  */
 export interface TrainRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof TrainRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof TrainRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
-     * Number of lists/clusters for the index. Default is auto.
+     * Number of lists/clusters for the collection's index. Default is auto.
      * @type {number}
      * @memberof TrainRequest
      */
@@ -66,7 +66,6 @@ export interface TrainRequest {
  * Check if a given object implements the TrainRequest interface.
  */
 export function instanceOfTrainRequest(value: object): value is TrainRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     return true;
 }
 
@@ -80,8 +79,8 @@ export function TrainRequestFromJSONTyped(json: any, ignoreDiscriminator: boolea
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'nLists': json['n_lists'] == null ? undefined : json['n_lists'],
         'batchSize': json['batch_size'] == null ? undefined : json['batch_size'],
         'maxIters': json['max_iters'] == null ? undefined : json['max_iters'],
@@ -101,8 +100,8 @@ export function TrainRequestToJSONTyped(value?: TrainRequest | null, ignoreDiscr
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'n_lists': value['nLists'],
         'batch_size': value['batchSize'],
         'max_iters': value['maxIters'],

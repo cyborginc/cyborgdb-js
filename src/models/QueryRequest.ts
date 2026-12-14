@@ -25,7 +25,7 @@ import {
  */
 export interface QueryRequest {
     /**
-     * Query text for a BM25 full-text leg. Requires an index with at least one full_text field. Omitted/empty leaves the query text-free.
+     * Query text for a BM25 full-text leg. Requires a collection with at least one full_text field. Omitted/empty leaves the query text-free.
      * @type {string}
      * @memberof QueryRequest
      */
@@ -67,17 +67,17 @@ export interface QueryRequest {
      */
     windowMult?: number | null;
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof QueryRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof QueryRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * 
      * @type {QueryRequestQueryVectors}
@@ -85,11 +85,11 @@ export interface QueryRequest {
      */
     queryVectors?: QueryRequestQueryVectors | null;
     /**
-     * Text-based content used for semantic search.
+     * Text for the service to embed and search with, in place of `query_vectors`. Requires a collection created with an `embedding_model`. Send exactly one of `query_vectors` and `query_document`.
      * @type {string}
      * @memberof QueryRequest
      */
-    queryContents?: string | null;
+    queryDocument?: string | null;
     /**
      * Number of nearest neighbors to return for each query. Defaults to 100; at most 10000.
      * @type {number}
@@ -115,7 +115,7 @@ export interface QueryRequest {
      */
     greedy?: boolean | null;
     /**
-     * Metadata filters as a JSON object. Operators: `$eq`, `$ne`, `$in`, `$nin`, `$exists`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$contains`, combined with `$and` / `$or` / `$nor` / `$not`. Filtering works on any metadata field; the index's `metadata_schema` only decides how a filter is resolved — fields marked `filterable` (the default) are answered from the inverted index, and `$regex` / `$contains` are answered from the regex dictionary on `pattern` fields. Anything else falls back to a post-filter over the decrypted metadata, which is correct but slower. Dates have no native type: store and filter them as epoch milliseconds.
+     * Metadata filters as a JSON object. Operators: `$eq`, `$ne`, `$in`, `$nin`, `$exists`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$contains`, combined with `$and` / `$or` / `$nor` / `$not`. Filtering works on any metadata field; the collection's `metadata_schema` only decides how a filter is resolved — fields marked `filterable` (the default) are answered from the inverted index, and `$regex` / `$contains` are answered from the regex dictionary on `pattern` fields. Anything else falls back to a post-filter over the decrypted metadata, which is correct but slower. Dates have no native type: store and filter them as epoch milliseconds.
      * @type {{ [key: string]: any; }}
      * @memberof QueryRequest
      */
@@ -143,7 +143,6 @@ export type QueryRequestIncludeEnum = typeof QueryRequestIncludeEnum[keyof typeo
  * Check if a given object implements the QueryRequest interface.
  */
 export function instanceOfQueryRequest(value: object): value is QueryRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     return true;
 }
 
@@ -164,10 +163,10 @@ export function QueryRequestFromJSONTyped(json: any, ignoreDiscriminator: boolea
         'alpha': json['alpha'] == null ? undefined : json['alpha'],
         'rrfK': json['rrf_k'] == null ? undefined : json['rrf_k'],
         'windowMult': json['window_mult'] == null ? undefined : json['window_mult'],
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'queryVectors': json['query_vectors'] == null ? undefined : QueryRequestQueryVectorsFromJSON(json['query_vectors']),
-        'queryContents': json['query_contents'] == null ? undefined : json['query_contents'],
+        'queryDocument': json['query_document'] == null ? undefined : json['query_document'],
         'topK': json['top_k'] == null ? undefined : json['top_k'],
         'nProbes': json['n_probes'] == null ? undefined : json['n_probes'],
         'rerankMult': json['rerank_mult'] == null ? undefined : json['rerank_mult'],
@@ -195,10 +194,10 @@ export function QueryRequestToJSONTyped(value?: QueryRequest | null, ignoreDiscr
         'alpha': value['alpha'],
         'rrf_k': value['rrfK'],
         'window_mult': value['windowMult'],
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'query_vectors': QueryRequestQueryVectorsToJSON(value['queryVectors']),
-        'query_contents': value['queryContents'],
+        'query_document': value['queryDocument'],
         'top_k': value['topK'],
         'n_probes': value['nProbes'],
         'rerank_mult': value['rerankMult'],

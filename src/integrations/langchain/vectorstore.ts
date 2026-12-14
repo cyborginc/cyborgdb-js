@@ -13,17 +13,25 @@ import type { EmbeddingsInterface } from "@langchain/core/embeddings";
 import { VectorStore } from "@langchain/core/vectorstores";
 import { randomBytes } from "../../bytes";
 import { CyborgDB } from "../../client";
-import type { EncryptedIndex } from "../../encryptedIndex";
+import { renamed } from "../../deprecation";
+import type { Collection } from "../../encryptedIndex";
+import { CyborgDBValidationError } from "../../errors";
 import type { QueryResultItem, VectorItem } from "../../models";
 import type { FilterExpression, GetResultItem } from "../../types";
 
 export interface CyborgVectorStoreConfig {
-	indexName: string;
+	/** Name of the CyborgDB collection. Required unless `indexName` is given. */
+	collectionName?: string;
+	/** @deprecated Use `collectionName`. */
+	indexName?: string;
 	/**
 	 * 32-byte key (base64 string or Uint8Array). Optional when `kmsName`
 	 * references a real-provider KMS registry entry (the service manages the
-	 * key). Required for legacy indexes and `provider: none` slots.
+	 * key). Required for a collection created with a key, and for
+	 * `provider: none` slots.
 	 */
+	encryptionKey?: string | Uint8Array;
+	/** @deprecated Use `encryptionKey`. */
 	indexKey?: string | Uint8Array;
 	/** Optional name of a `kms.registry` entry in the service config. */
 	kmsName?: string;
@@ -39,9 +47,9 @@ export class CyborgVectorStore extends VectorStore {
 	declare FilterType: Record<string, any>;
 
 	private client: CyborgDB;
-	private index?: EncryptedIndex;
-	private indexName: string;
-	private indexKey?: Uint8Array;
+	private collection?: Collection;
+	private collectionName: string;
+	private encryptionKey?: Uint8Array;
 	private kmsName?: string;
 	private dimension?: number;
 	private metric: string;
@@ -56,21 +64,38 @@ export class CyborgVectorStore extends VectorStore {
 	) {
 		super(embeddings, config);
 
-		this.indexName = config.indexName;
+		const collectionName = renamed(
+			"collectionName",
+			config.collectionName,
+			"indexName",
+			config.indexName,
+		);
+		if (collectionName === undefined) {
+			throw new CyborgDBValidationError(
+				"CyborgVectorStore requires collectionName",
+			);
+		}
+		this.collectionName = collectionName;
+		const encryptionKey = renamed(
+			"encryptionKey",
+			config.encryptionKey,
+			"indexKey",
+			config.indexKey,
+		);
 		this.kmsName = config.kmsName;
-		// Convert string to Uint8Array if necessary. Left undefined for
-		// fully-KMS-managed indexes (the service resolves the key).
-		if (typeof config.indexKey === "string") {
+		// Convert string to Uint8Array if necessary. Left undefined for a
+		// KMS-backed collection (the service resolves the key).
+		if (typeof encryptionKey === "string") {
 			// Handle base64 encoded string
-			const base64 = config.indexKey;
+			const base64 = encryptionKey;
 			const binaryString = atob(base64);
 			const bytes = new Uint8Array(binaryString.length);
 			for (let i = 0; i < binaryString.length; i++) {
 				bytes[i] = binaryString.charCodeAt(i);
 			}
-			this.indexKey = bytes;
+			this.encryptionKey = bytes;
 		} else {
-			this.indexKey = config.indexKey;
+			this.encryptionKey = encryptionKey;
 		}
 		this.dimension = config.dimension;
 		this.metric = config.metric || "cosine";
@@ -82,11 +107,11 @@ export class CyborgVectorStore extends VectorStore {
 			verifySsl: config.verifySsl,
 		});
 
-		// Initialize index will be done lazily
+		// The collection is created or loaded lazily, on first use.
 	}
 
 	/**
-	 * Generate a secure 32-byte key for use with CyborgDB indexes.
+	 * Generate a secure 32-byte key for use with CyborgDB collections.
 	 *
 	 * @throws If the host provides no Web Crypto implementation.
 	 */
@@ -102,25 +127,19 @@ export class CyborgVectorStore extends VectorStore {
 	}
 
 	/**
-	 * Initialize or load the CyborgDB index.
+	 * Create or load the CyborgDB collection.
 	 */
-	private async initializeIndex(): Promise<void> {
-		if (this.index) {
+	private async initializeCollection(): Promise<void> {
+		if (this.collection) {
 			return;
 		}
 
 		try {
-			// Check if index already exists
-			const existingIndexes = await this.client.listIndexes();
-			const indexExists = Array.isArray(existingIndexes)
-				? existingIndexes.includes(this.indexName)
-				: (existingIndexes as any).indices?.includes(this.indexName) || false;
-
-			if (indexExists) {
-				// Load existing index using loadIndex method
-				this.index = await this.client.loadIndex({
-					indexName: this.indexName,
-					indexKey: this.indexKey,
+			const existing = await this.client.listCollections();
+			if (existing.includes(this.collectionName)) {
+				this.collection = await this.client.loadCollection({
+					collectionName: this.collectionName,
+					encryptionKey: this.encryptionKey,
 				});
 			} else {
 				// Detect dimension if not provided
@@ -129,17 +148,16 @@ export class CyborgVectorStore extends VectorStore {
 					this.dimension = Array.isArray(dummy) ? dummy.length : 0;
 				}
 
-				// Create new index
-				this.index = await this.client.createIndex({
-					indexName: this.indexName,
-					indexKey: this.indexKey,
+				this.collection = await this.client.createCollection({
+					collectionName: this.collectionName,
+					encryptionKey: this.encryptionKey,
 					kmsName: this.kmsName,
 					dimension: this.dimension,
 					metric: this.metric as any,
 				});
 			}
 		} catch (error) {
-			console.error("Error initializing index:", error);
+			console.error("Error initializing collection:", error);
 			throw error;
 		}
 	}
@@ -152,10 +170,10 @@ export class CyborgVectorStore extends VectorStore {
 		metadatas?: object[] | object,
 		options?: { ids?: string[] },
 	): Promise<string[]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		// Validate that metadata doesn't contain reserved _content field
@@ -193,8 +211,8 @@ export class CyborgVectorStore extends VectorStore {
 			};
 		});
 
-		// Upsert to index
-		await this.index.upsert({ items });
+		// Upsert to the collection
+		await this.collection.upsert({ items });
 
 		return ids;
 	}
@@ -219,10 +237,10 @@ export class CyborgVectorStore extends VectorStore {
 		documents: DocumentInterface[],
 		options?: { ids?: string[] },
 	): Promise<string[]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		// Validate that document metadata doesn't contain reserved _content field
@@ -252,8 +270,8 @@ export class CyborgVectorStore extends VectorStore {
 			},
 		}));
 
-		// Upsert to index
-		await this.index.upsert({ items });
+		// Upsert to the collection
+		await this.collection.upsert({ items });
 
 		return ids;
 	}
@@ -262,14 +280,14 @@ export class CyborgVectorStore extends VectorStore {
 	 * Delete documents from the vector store.
 	 */
 	async delete(params: { ids?: string[] }): Promise<void> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		if (params.ids && params.ids.length > 0) {
-			await this.index.delete({ ids: params.ids });
+			await this.collection.delete({ ids: params.ids });
 		}
 	}
 
@@ -277,13 +295,13 @@ export class CyborgVectorStore extends VectorStore {
 	 * Retrieve documents by their IDs.
 	 */
 	async get(ids: string[]): Promise<Document[]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
-		const response = await this.index.get({ ids, include: ["metadata"] });
+		const response = await this.collection.get({ ids, include: ["metadata"] });
 
 		if (!response || !Array.isArray(response) || response.length === 0) {
 			return [];
@@ -319,10 +337,10 @@ export class CyborgVectorStore extends VectorStore {
 	 * List all document IDs in the vector store.
 	 */
 	async listIds(filter?: FilterExpression): Promise<string[]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		// Note: The current CyborgDB API doesn't support filtering in listIds
@@ -331,8 +349,8 @@ export class CyborgVectorStore extends VectorStore {
 			console.warn("Filter parameter is not yet supported by CyborgDB listIds");
 		}
 
-		const response = await this.index.listIds();
-		return Array.isArray(response) ? response : response.ids || [];
+		const response = await this.collection.listIds();
+		return response.ids;
 	}
 
 	/**
@@ -344,17 +362,17 @@ export class CyborgVectorStore extends VectorStore {
 		filter?: this["FilterType"],
 		_callbacks?: any,
 	): Promise<DocumentInterface[]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		// Generate embedding for query
 		const embedding = await this.embeddings.embedQuery(query);
 
-		// Query the index
-		const results = await this.index.query({
+		// Query the collection
+		const results = await this.collection.query({
 			queryVectors: embedding,
 			topK: k,
 			filters: filter,
@@ -415,17 +433,17 @@ export class CyborgVectorStore extends VectorStore {
 		filter?: this["FilterType"],
 		_callbacks?: any,
 	): Promise<[DocumentInterface, number][]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
 		// Generate embedding for query
 		const embedding = await this.embeddings.embedQuery(query);
 
-		// Query the index
-		const results = await this.index.query({
+		// Query the collection
+		const results = await this.collection.query({
 			queryVectors: embedding,
 			topK: k,
 			filters: filter,
@@ -490,14 +508,14 @@ export class CyborgVectorStore extends VectorStore {
 		k: number,
 		filter?: this["FilterType"],
 	): Promise<[DocumentInterface, number][]> {
-		await this.initializeIndex();
+		await this.initializeCollection();
 
-		if (!this.index) {
-			throw new Error("Index not initialized");
+		if (!this.collection) {
+			throw new Error("Collection not initialized");
 		}
 
-		// Query the index
-		const results = await this.index.query({
+		// Query the collection
+		const results = await this.collection.query({
 			queryVectors: query,
 			topK: k,
 			filters: filter,
@@ -721,14 +739,15 @@ export class CyborgVectorStore extends VectorStore {
 	}
 
 	/**
-	 * Create a vector store from an existing index.
+	 * Create a vector store from an existing collection. The name is
+	 * LangChain's.
 	 */
 	static async fromExistingIndex(
 		embeddings: EmbeddingsInterface,
 		config: CyborgVectorStoreConfig,
 	): Promise<CyborgVectorStore> {
 		const store = new CyborgVectorStore(embeddings, config);
-		await store.initializeIndex();
+		await store.initializeCollection();
 		return store;
 	}
 }

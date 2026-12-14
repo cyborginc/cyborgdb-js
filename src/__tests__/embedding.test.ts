@@ -14,7 +14,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 import { flattenResults, waitForIds } from "./test-helpers";
 
 dotenv.config({ path: ".env.local" });
@@ -62,12 +62,12 @@ describe("embedding model catalog", () => {
 
 describe("embedding model validation", () => {
 	let client: Client;
-	const created: EncryptedIndex[] = [];
+	const created: Collection[] = [];
 
 	const makeIndex = async (opts: Record<string, unknown>) => {
-		const index = await client.createIndex({
-			indexName: newIndexName("embed"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		const index = await client.createCollection({
+			collectionName: newIndexName("embed"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			...opts,
 		});
 		created.push(index);
@@ -81,7 +81,7 @@ describe("embedding model validation", () => {
 	afterAll(async () => {
 		for (const index of created) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}
@@ -133,24 +133,24 @@ describe("embedding model validation", () => {
 describe("embedding round trip", () => {
 	// Text in, semantically-related text finds it again.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("embed_rt"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("embed_rt"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			embeddingModel: MODEL,
 		});
 		await index.upsert({
-			items: Object.entries(CORPUS).map(([id, contents]) => ({ id, contents })),
+			items: Object.entries(CORPUS).map(([id, document]) => ({ id, document })),
 		});
 		await waitForIds(index, Object.keys(CORPUS));
 	});
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -158,7 +158,7 @@ describe("embedding round trip", () => {
 
 	const topHit = async (text: string) => {
 		const rows = flattenResults(
-			(await index.query({ queryContents: text, topK: 1 })).results,
+			(await index.query({ queryDocument: text, topK: 1 })).results,
 		);
 		return rows.length > 0 ? rows[0].id : null;
 	};
@@ -171,9 +171,9 @@ describe("embedding round trip", () => {
 		expect(await topHit("a storm is coming")).toBe("weather");
 	});
 
-	it("stores contents alongside the vector", async () => {
-		const row = (await index.get({ ids: ["fox"], include: ["contents"] }))[0];
-		expect(row.contents).toBe(CORPUS.fox);
+	it("stores the document alongside the vector", async () => {
+		const row = (await index.get({ ids: ["fox"], include: ["document"] }))[0];
+		expect(row.document).toBe(CORPUS.fox);
 	});
 
 	it("embeds to the model's dimension", async () => {

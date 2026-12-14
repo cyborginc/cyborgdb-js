@@ -1,6 +1,6 @@
 /**
  * The client never follows a redirect, to another origin or the same one, so
- * X-API-Key and X-Index-Key never reach where it points. The 3xx is raised as
+ * X-API-Key and X-Encryption-Key never reach where it points. The 3xx is raised as
  * a CyborgDBError naming the target. Matches cyborgdb-py and cyborgdb-go.
  */
 import { createServer, type IncomingMessage, type Server } from "node:http";
@@ -37,7 +37,7 @@ describe("redirects", () => {
 				res.writeHead(200, { "Content-Type": "application/json" });
 				res.end(JSON.stringify({ indexes: [] }));
 			});
-			const location = `http://localhost:${target.port}/v1/indexes/list`;
+			const location = `http://localhost:${target.port}/v1/collections/list`;
 			const origin = await listen((_req, res) => {
 				res.writeHead(code, { Location: location });
 				res.end();
@@ -48,7 +48,7 @@ describe("redirects", () => {
 				baseUrl: `http://127.0.0.1:${origin.port}`,
 				apiKey: "k",
 			});
-			const err = await client.listIndexes().catch((e: unknown) => e);
+			const err = await client.listCollections().catch((e: unknown) => e);
 			expect(err).toBeInstanceOf(CyborgDBError);
 			expect((err as CyborgDBError).statusCode).toBe(code);
 			expect((err as Error).message).toContain(location);
@@ -60,7 +60,7 @@ describe("redirects", () => {
 		let followed = false;
 		const server = await listen((req, res) => {
 			if (req.url?.startsWith("/old/")) {
-				res.writeHead(307, { Location: "/v1/indexes/list" });
+				res.writeHead(307, { Location: "/v1/collections/list" });
 				res.end();
 				return;
 			}
@@ -74,7 +74,7 @@ describe("redirects", () => {
 			baseUrl: `http://127.0.0.1:${server.port}/old`,
 			apiKey: "k",
 		});
-		const err = await client.listIndexes().catch((e: unknown) => e);
+		const err = await client.listCollections().catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(CyborgDBError);
 		expect(followed).toBe(false);
 	});
@@ -85,7 +85,7 @@ describe("redirects", () => {
 // a few idle seconds, 24 closes it at once), so this checks the cancel itself.
 test("a refused redirect's body is cancelled, releasing the connection", async () => {
 	const server = createServer((_req, res) => {
-		res.writeHead(307, { Location: "http://localhost:1/v1/indexes/list" });
+		res.writeHead(307, { Location: "http://localhost:1/v1/collections/list" });
 		res.end("redirect body");
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -96,7 +96,9 @@ test("a refused redirect's body is cancelled, releasing the connection", async (
 			baseUrl: `http://127.0.0.1:${port}`,
 			apiKey: "k",
 		});
-		await expect(client.listIndexes()).rejects.toBeInstanceOf(CyborgDBError);
+		await expect(client.listCollections()).rejects.toBeInstanceOf(
+			CyborgDBError,
+		);
 		expect(cancel).toHaveBeenCalled();
 	} finally {
 		cancel.mockRestore();

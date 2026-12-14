@@ -1,7 +1,7 @@
 /**
  * Forwarding test for the conformance adapter (cyborgdb-tests ADAPTERS.md,
  * "Recording fake"). Runs the adapter's real dispatch against a fake Client and
- * EncryptedIndex that record every call, and checks that params reach the SDK
+ * Collection that record every call, and checks that params reach the SDK
  * exactly as sent: omitted stays omitted, null/empty/zero/false are forwarded,
  * batch shapes aren't changed, and the variant picks the SDK path. The error
  * classes are the SDK's real ones, so the error mapping is checked against the
@@ -33,15 +33,15 @@ const KEY_BYTES = Uint8Array.from({ length: 32 }, (_, i) => i);
 const KEY = { $bytes: Buffer.from(KEY_BYTES).toString("base64") };
 
 const CLIENT_METHODS = [
-	"listIndexes",
+	"listCollections",
 	"getHealth",
 	"getTrainingStatus",
 	"listEmbeddingModels",
-	"createIndex",
-	"loadIndex",
+	"createCollection",
+	"loadCollection",
 ];
 const INDEX_METHODS = [
-	"deleteIndex",
+	"deleteCollection",
 	"upsert",
 	"get",
 	"delete",
@@ -61,7 +61,7 @@ const INDEX_METHODS = [
 const INDEX_DEFAULTS: Record<string, unknown> = {
 	get: [],
 	query: { results: [] },
-	listIds: { ids: [], count: 0 },
+	listIds: { ids: [] },
 	createUser: { userId: "00", apiKey: "k" },
 	listUsers: [],
 	queryMetadata: [],
@@ -102,11 +102,13 @@ function fakeSdk(returns: Record<string, unknown>) {
 		constructor(...args: unknown[]) {
 			calls.push(["Client", ...args]);
 			outcome("Client", null);
-			// createIndex and loadIndex return a fresh fake index.
+			// createCollection and loadCollection return a fresh fake index.
 			Object.assign(
 				this,
 				methods("client", CLIENT_METHODS, (method) =>
-					["createIndex", "loadIndex"].includes(method) ? index() : null,
+					["createCollection", "loadCollection"].includes(method)
+						? index()
+						: null,
 				),
 			);
 		}
@@ -215,10 +217,10 @@ describe("params are forwarded exactly", () => {
 					kms_name: "slot",
 				},
 				call: [
-					"client.createIndex",
+					"client.createCollection",
 					{
-						indexName: "n2",
-						indexKey: KEY_BYTES,
+						collectionName: "n2",
+						encryptionKey: KEY_BYTES,
 						dimension: 0,
 						metric: null,
 						storagePrecision: "tq4",
@@ -234,7 +236,7 @@ describe("params are forwarded exactly", () => {
 				name: "create_index with only a name sends only a name",
 				method: "client.create_index",
 				params: { client: "c", as: "i2", name: "n2" },
-				call: ["client.createIndex", { indexName: "n2" }],
+				call: ["client.createCollection", { collectionName: "n2" }],
 			},
 			{
 				name: "metadata_schema renames full_text only, inside policies",
@@ -251,9 +253,9 @@ describe("params are forwarded exactly", () => {
 					},
 				},
 				call: [
-					"client.createIndex",
+					"client.createCollection",
 					{
-						indexName: "n2",
+						collectionName: "n2",
 						metadataSchema: {
 							$default: { filterable: false },
 							full_text: { bogus: 1, fullText: true },
@@ -267,7 +269,7 @@ describe("params are forwarded exactly", () => {
 				name: "load_index without key leaves it out",
 				method: "client.load_index",
 				params: { client: "c", as: "i2", name: "n" },
-				call: ["client.loadIndex", { indexName: "n" }],
+				call: ["client.loadCollection", { collectionName: "n" }],
 			},
 			{
 				name: "get without include leaves the SDK default",
@@ -388,7 +390,7 @@ describe("params are forwarded exactly", () => {
 });
 
 describe("json variant", () => {
-	test("upsert forwards items unchanged, contents as given", async () => {
+	test("upsert forwards items with contents as document, as given", async () => {
 		const h = await harness();
 		const items = [
 			{ id: "a", vector: [1, 2], contents: "text", metadata: { k: null } },
@@ -400,8 +402,8 @@ describe("json variant", () => {
 			"index.upsert",
 			{
 				items: [
-					items[0],
-					{ id: "b", contents: Uint8Array.from([0xff, 0x00, 0xfe]) },
+					{ id: "a", vector: [1, 2], metadata: { k: null }, document: "text" },
+					{ id: "b", document: Uint8Array.from([0xff, 0x00, 0xfe]) },
 					items[2],
 				],
 			},
@@ -502,10 +504,10 @@ describe("json variant", () => {
 		expect(h.only()).toStrictEqual(["index.query", { queryVectors: [[1, 2]] }]);
 	});
 
-	test("query by one text sends queryContents", async () => {
+	test("query by one text sends queryDocument", async () => {
 		const h = await harness();
 		await ok(h, "index.query", { index: "i", contents: "fox" });
-		expect(h.only()).toStrictEqual(["index.query", { queryContents: "fox" }]);
+		expect(h.only()).toStrictEqual(["index.query", { queryDocument: "fox" }]);
 	});
 
 	test("query by a list of texts is unsupported", async () => {
@@ -559,7 +561,7 @@ describe("binary variant", () => {
 			1, 2, 3, 4,
 		]);
 		expect(options.metadata).toStrictEqual([{ k: 1 }, null]);
-		expect(options.contents).toStrictEqual([null, "x"]);
+		expect(options.documents).toStrictEqual([null, "x"]);
 	});
 
 	test("upsert items without metadata or contents send neither column", async () => {
@@ -725,11 +727,12 @@ describe("results", () => {
 		).toStrictEqual([[{ id: "a", distance: { $float: "inf" } }]]);
 	});
 
-	test("get encodes vector, contents and metadata", async () => {
+	test("get encodes vector, document (as contents) and metadata", async () => {
 		const rows = [
 			{
 				id: "a",
 				vector: [0.5, Number.NaN],
+				document: "héllo",
 				contents: "héllo",
 				metadata: { k: 1 },
 			},
@@ -749,9 +752,9 @@ describe("results", () => {
 		]);
 	});
 
-	test("list_ids unwraps {ids, count}", async () => {
+	test("list_ids unwraps {ids}", async () => {
 		const h = await harness({
-			returns: { "index.listIds": { ids: ["a"], count: 1 } },
+			returns: { "index.listIds": { ids: ["a"] } },
 		});
 		expect(await ok(h, "index.list_ids", { index: "i" })).toStrictEqual(["a"]);
 	});
@@ -775,6 +778,7 @@ describe("results", () => {
 		const h = await harness({
 			returns: {
 				"index.describe": {
+					collectionName: "n",
 					indexName: "n",
 					indexType: "disk_ivf",
 					dimension: 0,
@@ -812,7 +816,12 @@ describe("results", () => {
 	test("describe keeps a null bm25 and no embedding_model", async () => {
 		const h = await harness({
 			returns: {
-				"index.describe": { indexName: "n", metadataSchema: {}, bm25: null },
+				"index.describe": {
+					collectionName: "n",
+					indexName: "n",
+					metadataSchema: {},
+					bm25: null,
+				},
 			},
 		});
 		expect(await ok(h, "index.describe", { index: "i" })).toStrictEqual({
@@ -832,14 +841,38 @@ describe("results", () => {
 		const h = await harness({
 			returns: {
 				"client.getTrainingStatus": {
+					trainingCollections: ["n"],
+					queuedCollections: [],
+					currentlyTraining: "n",
+					workerRunning: true,
 					trainingIndexes: ["n"],
-					retrainThreshold: 65536,
+					queuedIndexes: [],
 				},
 			},
 		});
 		expect(
 			await ok(h, "client.training_status", { client: "c" }),
-		).toStrictEqual({ training_indexes: ["n"], retrain_threshold: 65536 });
+		).toStrictEqual({
+			training_collections: ["n"],
+			queued_collections: [],
+			currently_training: "n",
+			worker_running: true,
+			training_indexes: ["n"],
+			queued_indexes: [],
+		});
+	});
+
+	test("get sends contents in include as document", async () => {
+		const h = await harness();
+		await ok(h, "index.get", {
+			index: "i",
+			ids: ["a"],
+			include: ["contents", "metadata"],
+		});
+		expect(h.only()).toStrictEqual([
+			"index.get",
+			{ ids: ["a"], include: ["document", "metadata"] },
+		]);
 	});
 
 	test("embedding_models renames each model's fields", async () => {

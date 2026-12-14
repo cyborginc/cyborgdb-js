@@ -13,9 +13,9 @@
  */
 
 /**
- * BM25 scoring config an index reports back via `index_config()`.
+ * BM25 scoring config a collection reports back on describe.
  * 
- * Present only for indexes with at least one `full_text` field. `k1` and
+ * Present only for collections with at least one `full_text` field. `k1` and
  * `b` are the tuning parameters supplied at create time (or their
  * defaults); `analyzer_version` identifies the tokenizer/stemmer pipeline
  * the corpus was indexed with.

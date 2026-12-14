@@ -1,6 +1,6 @@
 /**
  * Metadata-only query (index.queryMetadata) and the per-field indexing policy
- * it enforces (createIndex({ metadataSchema })).
+ * it enforces (createCollection({ metadataSchema })).
  *
  * Mirrors py tests/test_query_metadata.py and go test/query_metadata_test.go.
  *
@@ -17,7 +17,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
 import {
 	Client,
-	type EncryptedIndex,
+	type Collection,
 	type FilterExpression,
 	type MetadataResult,
 } from "../index";
@@ -52,10 +52,10 @@ async function seed(
 		string,
 		{ filterable?: boolean; pattern?: boolean; fullText?: boolean }
 	>,
-): Promise<EncryptedIndex> {
-	const index = await client.createIndex({
-		indexName: `query_metadata_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
-		indexKey: new Uint8Array(randomBytes(32)),
+): Promise<Collection> {
+	const index = await client.createCollection({
+		collectionName: `query_metadata_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
+		encryptionKey: new Uint8Array(randomBytes(32)),
 		dimension: DIM,
 		metric: "euclidean",
 		metadataSchema,
@@ -119,7 +119,7 @@ const OPERATOR_CASES: Array<[string, FilterExpression, string[]]> = [
 
 describe("filter operators on both read paths", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = new Client({
@@ -127,9 +127,9 @@ describe("filter operators on both read paths", () => {
 			apiKey: API_KEY,
 			verifySsl: false,
 		});
-		index = await client.createIndex({
-			indexName: `operators_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: `operators_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 			metadataSchema: OPERATOR_SCHEMA,
@@ -150,7 +150,7 @@ describe("filter operators on both read paths", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -276,7 +276,7 @@ describe("filter operators on both read paths", () => {
 
 describe("queryMetadata with a per-field policy", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = new Client({
@@ -289,7 +289,7 @@ describe("queryMetadata with a per-field policy", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -427,7 +427,7 @@ describe("queryMetadata with a per-field policy", () => {
 
 describe("queryMetadata on a default-posture index", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = new Client({
@@ -440,7 +440,7 @@ describe("queryMetadata on a default-posture index", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -473,7 +473,7 @@ describe("datetime handling", () => {
 		new Date(BASE.getTime() + n * 24 * 60 * 60 * 1000);
 
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = new Client({
@@ -481,9 +481,9 @@ describe("datetime handling", () => {
 			apiKey: API_KEY,
 			verifySsl: false,
 		});
-		index = await client.createIndex({
-			indexName: `datetime_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: `datetime_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 			metadataSchema: {
@@ -506,7 +506,7 @@ describe("datetime handling", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}

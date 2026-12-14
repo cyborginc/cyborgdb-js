@@ -13,13 +13,13 @@
  */
 
 /**
- * Result of counting the vectors in an index.
+ * Result of counting the vectors in a collection.
  * @export
  * @interface NumVectorsResponse
  */
 export interface NumVectorsResponse {
     /**
-     * Number of vectors stored in the index.
+     * Number of vectors stored in the collection.
      * @type {number}
      * @memberof NumVectorsResponse
      */

@@ -19,13 +19,13 @@ import {
 } from './UserInfo';
 
 /**
- * Response model for listing an index's users.
+ * Response model for listing a collection's users.
  * @export
  * @interface ListUsersResponse
  */
 export interface ListUsersResponse {
     /**
-     * The users scoped to the index.
+     * The users scoped to the collection.
      * @type {Array<UserInfo>}
      * @memberof ListUsersResponse
      */

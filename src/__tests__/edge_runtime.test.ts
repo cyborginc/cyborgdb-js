@@ -101,7 +101,7 @@ function respondTo(url: string): unknown {
 		};
 	}
 	if (url.includes("/get")) {
-		return { results: [{ id: "a", contents: "hello" }] };
+		return { results: [{ id: "a", document: "hello" }] };
 	}
 	return { status: "success" };
 }
@@ -167,9 +167,9 @@ describe("Edge runtime compatibility", () => {
 				apiKey: "test-key",
 			});
 			const key = client.generateKey();
-			const index = await client.createIndex({
-				indexName: "edge-smoke",
-				indexKey: key,
+			const index = await client.createCollection({
+				collectionName: "edge-smoke",
+				encryptionKey: key,
 				dimension: 4,
 			});
 			await index.upsert({
@@ -186,7 +186,7 @@ describe("Edge runtime compatibility", () => {
 
 		const paths = captured.map((r) => new URL(r.url).pathname);
 		expect(paths).toEqual([
-			"/v1/indexes/create",
+			"/v1/collections/create",
 			"/v1/vectors/upsert",
 			"/v1/vectors/query",
 		]);
@@ -194,9 +194,9 @@ describe("Edge runtime compatibility", () => {
 		// The key must reach the wire as 64 lowercase hex chars — the encoding
 		// that used to go through Buffer.from(key).toString("hex").
 		for (const request of captured) {
-			expect((request.body as { index_key: string }).index_key).toMatch(
-				/^[0-9a-f]{64}$/,
-			);
+			expect(
+				(request.body as { encryption_key: string }).encryption_key,
+			).toMatch(/^[0-9a-f]{64}$/);
 		}
 	});
 
@@ -206,9 +206,9 @@ describe("Edge runtime compatibility", () => {
 				baseUrl: "https://edge.example.com",
 				apiKey: "test-key",
 			});
-			const index = await client.createIndex({
-				indexName: "edge-binary",
-				indexKey: client.generateKey(),
+			const index = await client.createCollection({
+				collectionName: "edge-binary",
+				encryptionKey: client.generateKey(),
 				dimension: 4,
 			});
 			await index.upsert({
@@ -238,29 +238,29 @@ describe("Edge runtime compatibility", () => {
 		).toEqual(Float32Array.from([1, 2, 3, 4]));
 	});
 
-	it("sends binary `contents` as UTF-8 text without Buffer", async () => {
+	it("sends a binary `document` as UTF-8 text without Buffer", async () => {
 		const { captured } = await runInEdge(`
 			const client = new cyborgdb.Client({
 				baseUrl: "https://edge.example.com",
 				apiKey: "test-key",
 			});
-			const index = await client.createIndex({
-				indexName: "edge-contents",
-				indexKey: client.generateKey(),
+			const index = await client.createCollection({
+				collectionName: "edge-contents",
+				encryptionKey: client.generateKey(),
 				dimension: 2,
 			});
 			await index.upsert({
 				items: [
-					{ id: "bin", vector: [0.1, 0.2], contents: new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]) },
-					{ id: "txt", vector: [0.3, 0.4], contents: "plain text" },
+					{ id: "bin", vector: [0.1, 0.2], document: new Uint8Array([0x63, 0x61, 0x66, 0xc3, 0xa9]) },
+					{ id: "txt", vector: [0.3, 0.4], document: "plain text" },
 				],
 			});
 		`);
 
 		const upsert = captured.find((r) => r.url.includes("/upsert"));
 		const items = (upsert as any).body.items;
-		expect(items[0].contents).toBe("café");
-		expect(items[1].contents).toBe("plain text");
+		expect(items[0].document).toBe("café");
+		expect(items[1].document).toBe("plain text");
 	});
 
 	it("does not emit debug logging when `process` is absent", async () => {
@@ -271,7 +271,7 @@ describe("Edge runtime compatibility", () => {
 				baseUrl: "https://edge.example.com",
 				apiKey: "test-key",
 			});
-			return typeof client.listIndexes;
+			return typeof client.listCollections;
 		`);
 		expect(result).toBe("function");
 	});

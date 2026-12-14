@@ -1,5 +1,5 @@
 /**
- * The service takes the index key for user endpoints as the X-Index-Key
+ * The service takes the index key for user endpoints as the X-Encryption-Key
  * header (a key in the create-user body is rejected since service PR #350).
  */
 import {
@@ -17,7 +17,7 @@ interface Captured {
 }
 
 const describeBody = JSON.stringify({
-	index_name: "idx",
+	collection_name: "idx",
 	is_trained: false,
 	index_type: "ivfflat",
 	training_state: "untrained",
@@ -39,12 +39,12 @@ async function serveCreateUser(): Promise<{
 			req.on("data", (c) => chunks.push(c));
 			req.on("end", () => {
 				res.writeHead(200, { "Content-Type": "application/json" });
-				if (req.url?.endsWith("/v1/indexes/describe")) {
+				if (req.url?.endsWith("/v1/collections/describe")) {
 					res.end(describeBody);
 					return;
 				}
 				captured.push({
-					indexKeyHeader: req.headers["x-index-key"] as string | undefined,
+					indexKeyHeader: req.headers["x-encryption-key"] as string | undefined,
 					body: JSON.parse(Buffer.concat(chunks).toString()),
 				});
 				res.end(JSON.stringify({ user_id: "u1", api_key: "cdbk_test" }));
@@ -61,12 +61,15 @@ async function serveCreateUser(): Promise<{
 }
 
 describe("createUser index key", () => {
-	it("sends the key as the X-Index-Key header, never in the body", async () => {
+	it("sends the key as the X-Encryption-Key header, never in the body", async () => {
 		const srv = await serveCreateUser();
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			const indexKey = new Uint8Array(32).fill(7);
-			const index = await client.loadIndex({ indexName: "idx", indexKey });
+			const encryptionKey = new Uint8Array(32).fill(7);
+			const index = await client.loadCollection({
+				collectionName: "idx",
+				encryptionKey,
+			});
 			await expect(
 				index.createUser({ permissions: ["read"] }),
 			).resolves.toEqual({ userId: "u1", apiKey: "cdbk_test" });
@@ -83,7 +86,7 @@ describe("createUser index key", () => {
 		const srv = await serveCreateUser();
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			const index = await client.loadIndex({ indexName: "idx" });
+			const index = await client.loadCollection({ collectionName: "idx" });
 			await index.createUser({ permissions: ["read", "write"] });
 
 			expect(srv.captured).toHaveLength(1);

@@ -2,11 +2,11 @@
  * RBAC user-management integration tests for the CyborgDB TypeScript SDK.
  *
  * These exercise the user-key lifecycle the service exposes when it runs
- * with `CYBORGDB_SERVICE_ROOT_KEY` set (RBAC enabled, see the service's
+ * with `CYBORGDB_ROOT_API_KEY` set (RBAC enabled, see the service's
  * `rbac.md`):
  *
  *   * the **root** client mints per-user API keys with
- *     `EncryptedIndex.createUser({ permissions: [...] })`;
+ *     `Collection.createUser({ permissions: [...] })`;
  *   * a **user** client authenticates with the returned `cdbk_` key and
  *     is confined to that one index with `read` / `write` permissions
  *     enforced *cryptographically* by the service — the wrapped
@@ -19,7 +19,7 @@
  * against **KMS-backed** indexes. The suite is therefore gated on both
  * the root key and a KMS registry slot:
  *
- *   - CYBORGDB_SERVICE_ROOT_KEY — the service's admin key (RBAC must be
+ *   - CYBORGDB_ROOT_API_KEY — the service's admin key (RBAC must be
  *     enabled).
  *   - CYBORGDB_KMS_NAME     — a kms.registry slot the service can use
  *     to wrap the per-index KEK (e.g. the same value used by the KMS
@@ -33,7 +33,7 @@ import { createServer, type IncomingHttpHeaders } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import * as dotenv from "dotenv";
-import { Client, CyborgDBError, type EncryptedIndex } from "../index";
+import { Client, type Collection, CyborgDBError } from "../index";
 
 dotenv.config({ path: ".env.local" });
 jest.setTimeout(120000);
@@ -44,7 +44,7 @@ const BASE_URL =
 	process.env.CYBORGDB_URL ||
 	process.env.CYBORGDB_BASE_URL ||
 	"http://localhost:8000";
-const ROOT_API_KEY = process.env.CYBORGDB_SERVICE_ROOT_KEY;
+const ROOT_API_KEY = process.env.CYBORGDB_ROOT_API_KEY;
 // The e2e nightly's RBAC step exports the slot as CYBORGDB_KMS_NAME_REAL; accept
 // the plain CYBORGDB_KMS_NAME too so this runs unchanged in either setup.
 const KMS_NAME =
@@ -61,17 +61,17 @@ const describeIfRbac = ROOT_API_KEY && KMS_NAME ? describe : describe.skip;
 
 describeIfRbac("CyborgDB RBAC — user management", () => {
 	let root: Client;
-	let index: EncryptedIndex;
-	let indexName: string;
+	let index: Collection;
+	let collectionName: string;
 
-	const userIndex = async (apiKey: string): Promise<EncryptedIndex> => {
-		// Load this index as a user (no indexKey — service resolves it).
+	const userIndex = async (apiKey: string): Promise<Collection> => {
+		// Load this index as a user (no encryptionKey — service resolves it).
 		const userClient = new Client({
 			baseUrl: BASE_URL,
 			apiKey,
 			verifySsl: false,
 		});
-		return await userClient.loadIndex({ indexName });
+		return await userClient.loadCollection({ collectionName });
 	};
 
 	beforeAll(async () => {
@@ -80,19 +80,19 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 			apiKey: ROOT_API_KEY,
 			verifySsl: false,
 		});
-		indexName = `rbac_users_test_${Date.now().toString(36)}`;
+		collectionName = `rbac_users_test_${Date.now().toString(36)}`;
 		// KMS-backed so user keys can resolve the index KEK server-side.
-		index = (await root.createIndex({
-			indexName,
+		index = (await root.createCollection({
+			collectionName,
 			kmsName: KMS_NAME,
 			dimension: DIMENSION,
-		})) as EncryptedIndex;
+		})) as Collection;
 		await index.upsert({ items: seed() });
 	});
 
 	afterAll(async () => {
 		try {
-			if (index) await index.deleteIndex();
+			if (index) await index.deleteCollection();
 		} catch {
 			/* ignore */
 		}
@@ -256,7 +256,7 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 	});
 	it("denials are catchable with one clause", async () => {
 		// Regression guard for cyborgdb-core#2398: the paths still raise
-		// different types (query denies, loadIndex 404s), but both derive from
+		// different types (query denies, loadCollection 404s), but both derive from
 		// CyborgDBError so a caller needs only one catch.
 		const out = await index.createUser({ permissions: ["read"] });
 		const revoked = await userIndex(out.apiKey);
@@ -301,11 +301,11 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 
 	it("a user key cannot reach another index", async () => {
 		const otherName = `rbac_other_${Date.now().toString(36)}`;
-		const other = (await root.createIndex({
-			indexName: otherName,
+		const other = (await root.createCollection({
+			collectionName: otherName,
 			kmsName: KMS_NAME,
 			dimension: DIMENSION,
-		})) as EncryptedIndex;
+		})) as Collection;
 		await other.upsert({ items: seed() });
 		const out = await index.createUser({ permissions: ["read", "write"] });
 		try {
@@ -317,13 +317,17 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 			// Cross-tenant data access must be denied on every path.
 			await expect(
 				(async () => {
-					const foreign = await intruder.loadIndex({ indexName: otherName });
+					const foreign = await intruder.loadCollection({
+						collectionName: otherName,
+					});
 					return foreign.query({ queryVectors: [0.1, 0.2, 0.3, 0.4], topK: 1 });
 				})(),
 			).rejects.toThrow();
 			await expect(
 				(async () => {
-					const foreign = await intruder.loadIndex({ indexName: otherName });
+					const foreign = await intruder.loadCollection({
+						collectionName: otherName,
+					});
 					return foreign.upsert({
 						items: [{ id: "x", vector: [0.0, 0.0, 0.0, 1.0] }],
 					});
@@ -331,27 +335,29 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 			).rejects.toThrow();
 			await expect(
 				(async () => {
-					const foreign = await intruder.loadIndex({ indexName: otherName });
+					const foreign = await intruder.loadCollection({
+						collectionName: otherName,
+					});
 					return foreign.get({ ids: ["a"] });
 				})(),
 			).rejects.toThrow();
 		} finally {
 			await index.deleteUser({ userId: out.userId });
 			try {
-				await other.deleteIndex();
+				await other.deleteCollection();
 			} catch {
 				/* ignore */
 			}
 		}
 	});
 
-	it("listIndexes under a user key is scoped or denied", async () => {
+	it("listCollections under a user key is scoped or denied", async () => {
 		const otherName = `rbac_hidden_${Date.now().toString(36)}`;
-		const other = (await root.createIndex({
-			indexName: otherName,
+		const other = (await root.createCollection({
+			collectionName: otherName,
 			kmsName: KMS_NAME,
 			dimension: DIMENSION,
-		})) as EncryptedIndex;
+		})) as Collection;
 		const out = await index.createUser({ permissions: ["read"] });
 		try {
 			const userClient = new Client({
@@ -361,17 +367,17 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 			});
 			let listed: string[];
 			try {
-				listed = await userClient.listIndexes();
+				listed = await userClient.listCollections();
 			} catch {
 				return; // refusing outright is an acceptable contract
 			}
 			expect(listed).not.toContain(otherName);
 			// Nothing beyond this tenant's own index may appear.
-			expect(listed.filter((n) => n !== indexName)).toEqual([]);
+			expect(listed.filter((n) => n !== collectionName)).toEqual([]);
 		} finally {
 			await index.deleteUser({ userId: out.userId });
 			try {
-				await other.deleteIndex();
+				await other.deleteCollection();
 			} catch {
 				/* ignore */
 			}
@@ -382,7 +388,7 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 // The live suite above uses KMS-backed indexes only, so it never exercises the
 // SDK-supplied-key path. This checks that path against a local stand-in.
 describe("user management on an SDK-supplied-key index", () => {
-	const indexKey = new Uint8Array(32).fill(0xab);
+	const encryptionKey = new Uint8Array(32).fill(0xab);
 	const indexKeyHex = "ab".repeat(32);
 	const seen: {
 		method?: string;
@@ -407,8 +413,10 @@ describe("user management on an SDK-supplied-key index", () => {
 					body,
 				});
 				res.writeHead(200, { "Content-Type": "application/json" });
-				if (req.url === "/v1/indexes/describe") {
-					res.end(JSON.stringify({ index_name: "idx", dimension: DIMENSION }));
+				if (req.url === "/v1/collections/describe") {
+					res.end(
+						JSON.stringify({ collection_name: "idx", dimension: DIMENSION }),
+					);
 				} else if (req.method === "GET") {
 					res.end(JSON.stringify({ users: [] }));
 				} else if (req.method === "POST") {
@@ -430,45 +438,45 @@ describe("user management on an SDK-supplied-key index", () => {
 	});
 
 	const load = (key?: Uint8Array) =>
-		new Client({ baseUrl, apiKey: "root" }).loadIndex({
-			indexName: "idx",
-			indexKey: key,
+		new Client({ baseUrl, apiKey: "root" }).loadCollection({
+			collectionName: "idx",
+			encryptionKey: key,
 		});
 
 	const lastRequest = () => seen[seen.length - 1];
 
-	it("createUser sends the index key as X-Index-Key", async () => {
-		const out = await (await load(indexKey)).createUser({
+	it("createUser sends the index key as X-Encryption-Key", async () => {
+		const out = await (await load(encryptionKey)).createUser({
 			permissions: ["read"],
 		});
 		expect(out).toEqual({ userId: "u1", apiKey: "cdbk_x" });
 		expect(lastRequest().method).toBe("POST");
-		expect(lastRequest().url).toBe("/v1/indexes/idx/users");
-		expect(lastRequest().headers["x-index-key"]).toBe(indexKeyHex);
-		// The service rejects index_key in the create body.
+		expect(lastRequest().url).toBe("/v1/collections/idx/users");
+		expect(lastRequest().headers["x-encryption-key"]).toBe(indexKeyHex);
+		// The service rejects encryption_key in the create body.
 		expect(JSON.parse(lastRequest().body)).toEqual({ permissions: ["read"] });
 	});
 
-	it("listUsers sends the index key as X-Index-Key", async () => {
-		await (await load(indexKey)).listUsers();
-		expect(lastRequest().url).toBe("/v1/indexes/idx/users");
-		expect(lastRequest().headers["x-index-key"]).toBe(indexKeyHex);
+	it("listUsers sends the index key as X-Encryption-Key", async () => {
+		await (await load(encryptionKey)).listUsers();
+		expect(lastRequest().url).toBe("/v1/collections/idx/users");
+		expect(lastRequest().headers["x-encryption-key"]).toBe(indexKeyHex);
 	});
 
-	it("deleteUser sends the index key as X-Index-Key", async () => {
-		await (await load(indexKey)).deleteUser({ userId: "u1" });
+	it("deleteUser sends the index key as X-Encryption-Key", async () => {
+		await (await load(encryptionKey)).deleteUser({ userId: "u1" });
 		expect(lastRequest().method).toBe("DELETE");
-		expect(lastRequest().headers["x-index-key"]).toBe(indexKeyHex);
+		expect(lastRequest().headers["x-encryption-key"]).toBe(indexKeyHex);
 	});
 
-	it("omits X-Index-Key on a KMS-backed index", async () => {
+	it("omits X-Encryption-Key on a KMS-backed index", async () => {
 		const index = await load();
 		await index.createUser({ permissions: ["read"] });
-		expect(lastRequest().headers["x-index-key"]).toBeUndefined();
+		expect(lastRequest().headers["x-encryption-key"]).toBeUndefined();
 		expect(JSON.parse(lastRequest().body)).toEqual({ permissions: ["read"] });
 		await index.listUsers();
-		expect(lastRequest().headers["x-index-key"]).toBeUndefined();
+		expect(lastRequest().headers["x-encryption-key"]).toBeUndefined();
 		await index.deleteUser({ userId: "u1" });
-		expect(lastRequest().headers["x-index-key"]).toBeUndefined();
+		expect(lastRequest().headers["x-encryption-key"]).toBeUndefined();
 	});
 });

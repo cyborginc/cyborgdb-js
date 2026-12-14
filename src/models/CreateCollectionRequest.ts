@@ -20,78 +20,78 @@ import {
 } from './MetadataFieldPolicy';
 
 /**
- * Request model for creating a new encrypted DiskIVF index.
+ * Request model for creating a new encrypted collection (a DiskIVF index).
  * 
- * Exactly one of `kms_name` / `index_key` must be supplied; supplying
+ * Exactly one of `kms_name` / `encryption_key` must be supplied; supplying
  * both is rejected with 400.
  * @export
- * @interface CreateIndexRequest
+ * @interface CreateCollectionRequest
  */
-export interface CreateIndexRequest {
+export interface CreateCollectionRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * Name of a kms.registry entry in the service YAML. Mutually exclusive with index_key — when supplied, the service wraps a fresh KEK via that KMS and persists the envelope.
+     * Name of a kms.registry entry in the service YAML. Mutually exclusive with encryption_key — when supplied, the service wraps a fresh KEK via that KMS and persists the envelope.
      * @type {string}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     kmsName?: string | null;
     /**
-     * 32-byte encryption key as hex string.  Mutually exclusive with kms_name — when supplied, the SDK provides the KEK directly and the index is persisted as `provider=none`.
+     * 32-byte encryption key as hex string.  Mutually exclusive with kms_name — when supplied, the SDK provides the KEK directly and the collection is persisted as `provider=none`.
      * @type {string}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * Dimensionality of the vectors. Auto-detected from the first upsert if omitted. With `embedding_model`, it defaults to the model's dimension and must match it if given.
      * @type {number}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     dimension?: number | null;
     /**
-     * Text embedding model that turns `contents` and `query_contents` into vectors. Must be one of the models listed by `GET /v1/embedding-models`; the bare name is accepted, in any case. Sets the index dimension; a `dimension` that disagrees with the model returns 400.
+     * Text embedding model that turns `document` and `query_document` into vectors: an item upserted with a `document` and no `vector` is embedded from its `document`, and a query with `query_document` is embedded before the search. Must be one of the models listed by `GET /v1/embedding-models`; the bare name is accepted, in any case. Sets the collection's dimension; a `dimension` that disagrees with the model returns 400.
      * @type {string}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     embeddingModel?: string | null;
     /**
-     * Optional distance metric.
-     * @type {string}
-     * @memberof CreateIndexRequest
+     * Optional distance metric. Defaults to euclidean.
+     * @type {CreateCollectionRequestMetricEnum}
+     * @memberof CreateCollectionRequest
      */
-    metric?: string | null;
+    metric?: CreateCollectionRequestMetricEnum | null;
     /**
      * On-disk rerank-vector format, chosen at create and immutable. Defaults to float32 in core. "float16" halves storage at a small precision cost. The TurboQuant tiers "tq12"/"tq8"/"tq6"/"tq4" (12/8/6/4 bits per dim) trade storage for a small recall/latency cost, with "tq4" the most aggressive (~8x smaller, ~94% recall@100). All tiers work with every metric.
-     * @type {CreateIndexRequestStoragePrecisionEnum}
-     * @memberof CreateIndexRequest
+     * @type {CreateCollectionRequestStoragePrecisionEnum}
+     * @memberof CreateCollectionRequest
      */
-    storagePrecision?: CreateIndexRequestStoragePrecisionEnum | null;
+    storagePrecision?: CreateCollectionRequestStoragePrecisionEnum | null;
     /**
      * Per-field metadata indexing policy: {"field": {"filterable": true, "pattern": false, "full_text": false}}. `filterable` (default true) builds inverted-index postings so filters on the field resolve from the index; `pattern` (default false) also builds the field's regex dictionary, needed for index-resolved `$regex` / `$contains`; `full_text` (default false) routes the field through the BM25 analyzer to enable full-text search (implies `filterable: false`, and is incompatible with `pattern: true`). Fields not listed are filterable (opt-out posture). Immutable after create.
      * @type {{ [key: string]: MetadataFieldPolicy; }}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     metadataSchema?: { [key: string]: MetadataFieldPolicy; } | null;
     /**
      * Fields to index for BM25 full-text search — shorthand for marking them `full_text: true` in `metadata_schema`. Enables `query(text=...)` and `query_metadata(text=...)`.
      * @type {Array<string>}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     textFields?: Array<string> | null;
     /**
      * BM25 term-frequency saturation (>= 0, default 1.2). Requires at least one full_text field.
      * @type {number}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     bm25K1?: number | null;
     /**
      * BM25 length-normalization strength (in [0, 1], default 0.75). Requires at least one full_text field.
      * @type {number}
-     * @memberof CreateIndexRequest
+     * @memberof CreateCollectionRequest
      */
     bm25B?: number | null;
 }
@@ -100,7 +100,17 @@ export interface CreateIndexRequest {
 /**
  * @export
  */
-export const CreateIndexRequestStoragePrecisionEnum = {
+export const CreateCollectionRequestMetricEnum = {
+    Euclidean: 'euclidean',
+    Cosine: 'cosine',
+    SquaredEuclidean: 'squared_euclidean'
+} as const;
+export type CreateCollectionRequestMetricEnum = typeof CreateCollectionRequestMetricEnum[keyof typeof CreateCollectionRequestMetricEnum];
+
+/**
+ * @export
+ */
+export const CreateCollectionRequestStoragePrecisionEnum = {
     Float32: 'float32',
     Float16: 'float16',
     Tq12: 'tq12',
@@ -108,30 +118,29 @@ export const CreateIndexRequestStoragePrecisionEnum = {
     Tq6: 'tq6',
     Tq4: 'tq4'
 } as const;
-export type CreateIndexRequestStoragePrecisionEnum = typeof CreateIndexRequestStoragePrecisionEnum[keyof typeof CreateIndexRequestStoragePrecisionEnum];
+export type CreateCollectionRequestStoragePrecisionEnum = typeof CreateCollectionRequestStoragePrecisionEnum[keyof typeof CreateCollectionRequestStoragePrecisionEnum];
 
 
 /**
- * Check if a given object implements the CreateIndexRequest interface.
+ * Check if a given object implements the CreateCollectionRequest interface.
  */
-export function instanceOfCreateIndexRequest(value: object): value is CreateIndexRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
+export function instanceOfCreateCollectionRequest(value: object): value is CreateCollectionRequest {
     return true;
 }
 
-export function CreateIndexRequestFromJSON(json: any): CreateIndexRequest {
-    return CreateIndexRequestFromJSONTyped(json, false);
+export function CreateCollectionRequestFromJSON(json: any): CreateCollectionRequest {
+    return CreateCollectionRequestFromJSONTyped(json, false);
 }
 
-export function CreateIndexRequestFromJSONTyped(json: any, ignoreDiscriminator: boolean): CreateIndexRequest {
+export function CreateCollectionRequestFromJSONTyped(json: any, ignoreDiscriminator: boolean): CreateCollectionRequest {
     if (json == null) {
         return json;
     }
     return {
         
-        'indexName': json['index_name'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
         'kmsName': json['kms_name'] == null ? undefined : json['kms_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'dimension': json['dimension'] == null ? undefined : json['dimension'],
         'embeddingModel': json['embedding_model'] == null ? undefined : json['embedding_model'],
         'metric': json['metric'] == null ? undefined : json['metric'],
@@ -143,20 +152,20 @@ export function CreateIndexRequestFromJSONTyped(json: any, ignoreDiscriminator: 
     };
 }
 
-export function CreateIndexRequestToJSON(json: any): CreateIndexRequest {
-    return CreateIndexRequestToJSONTyped(json, false);
+export function CreateCollectionRequestToJSON(json: any): CreateCollectionRequest {
+    return CreateCollectionRequestToJSONTyped(json, false);
 }
 
-export function CreateIndexRequestToJSONTyped(value?: CreateIndexRequest | null, ignoreDiscriminator: boolean = false): any {
+export function CreateCollectionRequestToJSONTyped(value?: CreateCollectionRequest | null, ignoreDiscriminator: boolean = false): any {
     if (value == null) {
         return value;
     }
 
     return {
         
-        'index_name': value['indexName'],
+        'collection_name': value['collectionName'],
         'kms_name': value['kmsName'],
-        'index_key': value['indexKey'],
+        'encryption_key': value['encryptionKey'],
         'dimension': value['dimension'],
         'embedding_model': value['embeddingModel'],
         'metric': value['metric'],

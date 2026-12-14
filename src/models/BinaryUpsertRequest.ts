@@ -28,17 +28,17 @@ import {
  */
 export interface BinaryUpsertRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof BinaryUpsertRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof BinaryUpsertRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * 
      * @type {BinaryVectorBatch}
@@ -51,7 +51,6 @@ export interface BinaryUpsertRequest {
  * Check if a given object implements the BinaryUpsertRequest interface.
  */
 export function instanceOfBinaryUpsertRequest(value: object): value is BinaryUpsertRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     if (!('batch' in value) || value['batch'] === undefined) return false;
     return true;
 }
@@ -66,8 +65,8 @@ export function BinaryUpsertRequestFromJSONTyped(json: any, ignoreDiscriminator:
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'batch': BinaryVectorBatchFromJSON(json['batch']),
     };
 }
@@ -83,8 +82,8 @@ export function BinaryUpsertRequestToJSONTyped(value?: BinaryUpsertRequest | nul
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'batch': BinaryVectorBatchToJSON(value['batch']),
     };
 }

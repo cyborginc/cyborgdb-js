@@ -13,61 +13,45 @@
  */
 
 /**
- * Response model for retrieving the training status of indexes.
+ * Response model for retrieving the training status of collections.
  * @export
  * @interface TrainingStatusResponse
  */
 export interface TrainingStatusResponse {
     /**
-     * List of index names currently being trained or queued.
+     * Collections being trained or queued for training.
      * @type {Array<string>}
      * @memberof TrainingStatusResponse
      */
-    trainingIndexes: Array<string>;
+    trainingCollections: Array<string>;
     /**
-     * Vector-count floor before the first training (was the retrain multiplier; field name kept stable for SDK compatibility).
-     * @type {number}
-     * @memberof TrainingStatusResponse
-     */
-    retrainThreshold: number;
-    /**
-     * Name of the index currently being trained.
+     * Name of the collection currently being trained, or `""` when nothing is training.
      * @type {string}
      * @memberof TrainingStatusResponse
      */
-    currentlyTraining?: string | null;
+    currentlyTraining: string;
     /**
-     * List of indexes queued for training.
-     * @type {Array<string | null>}
+     * Collections queued for training.
+     * @type {Array<string>}
      * @memberof TrainingStatusResponse
      */
-    queuedIndexes?: Array<string | null>;
+    queuedCollections: Array<string>;
     /**
      * Whether the training worker thread is running.
      * @type {boolean}
      * @memberof TrainingStatusResponse
      */
-    workerRunning?: boolean;
-    /**
-     * Deprecated - kept for backward compatibility with SDK.
-     * @type {number}
-     * @memberof TrainingStatusResponse
-     */
-    workerPid?: number;
-    /**
-     * Deprecated - kept for backward compatibility with SDK.
-     * @type {{ [key: string]: any; }}
-     * @memberof TrainingStatusResponse
-     */
-    globalTraining?: { [key: string]: any; };
+    workerRunning: boolean;
 }
 
 /**
  * Check if a given object implements the TrainingStatusResponse interface.
  */
 export function instanceOfTrainingStatusResponse(value: object): value is TrainingStatusResponse {
-    if (!('trainingIndexes' in value) || value['trainingIndexes'] === undefined) return false;
-    if (!('retrainThreshold' in value) || value['retrainThreshold'] === undefined) return false;
+    if (!('trainingCollections' in value) || value['trainingCollections'] === undefined) return false;
+    if (!('currentlyTraining' in value) || value['currentlyTraining'] === undefined) return false;
+    if (!('queuedCollections' in value) || value['queuedCollections'] === undefined) return false;
+    if (!('workerRunning' in value) || value['workerRunning'] === undefined) return false;
     return true;
 }
 
@@ -81,13 +65,10 @@ export function TrainingStatusResponseFromJSONTyped(json: any, ignoreDiscriminat
     }
     return {
         
-        'trainingIndexes': json['training_indexes'],
-        'retrainThreshold': json['retrain_threshold'],
-        'currentlyTraining': json['currently_training'] == null ? undefined : json['currently_training'],
-        'queuedIndexes': json['queued_indexes'] == null ? undefined : json['queued_indexes'],
-        'workerRunning': json['worker_running'] == null ? undefined : json['worker_running'],
-        'workerPid': json['worker_pid'] == null ? undefined : json['worker_pid'],
-        'globalTraining': json['global_training'] == null ? undefined : json['global_training'],
+        'trainingCollections': json['training_collections'],
+        'currentlyTraining': json['currently_training'],
+        'queuedCollections': json['queued_collections'],
+        'workerRunning': json['worker_running'],
     };
 }
 
@@ -102,13 +83,10 @@ export function TrainingStatusResponseToJSONTyped(value?: TrainingStatusResponse
 
     return {
         
-        'training_indexes': value['trainingIndexes'],
-        'retrain_threshold': value['retrainThreshold'],
+        'training_collections': value['trainingCollections'],
         'currently_training': value['currentlyTraining'],
-        'queued_indexes': value['queuedIndexes'],
+        'queued_collections': value['queuedCollections'],
         'worker_running': value['workerRunning'],
-        'worker_pid': value['workerPid'],
-        'global_training': value['globalTraining'],
     };
 }
 

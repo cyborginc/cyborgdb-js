@@ -141,13 +141,13 @@ describe("DiskIVF Index Tests", () => {
 	const client = createClient();
 	const dimension = 128;
 	let index: any;
-	let indexName: string;
-	let indexKey: Uint8Array;
+	let collectionName: string;
+	let encryptionKey: Uint8Array;
 	let testVectors: number[][];
 
 	beforeEach(async () => {
-		indexName = generateUniqueName();
-		indexKey = generateRandomKey();
+		collectionName = generateUniqueName();
+		encryptionKey = generateRandomKey();
 		testVectors = Array(10)
 			.fill(0)
 			.map(() =>
@@ -160,7 +160,7 @@ describe("DiskIVF Index Tests", () => {
 	afterEach(async () => {
 		if (index) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch (error) {
 				console.error(`Error cleaning up index: ${error}`);
 			}
@@ -168,15 +168,15 @@ describe("DiskIVF Index Tests", () => {
 	});
 
 	test("should create and operate DiskIVF index successfully", async () => {
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension,
 			metric: "euclidean",
 		});
 
 		expect(index).toBeDefined();
-		expect(await index.getIndexName()).toBe(indexName);
+		expect(await index.getCollectionName()).toBe(collectionName);
 
 		const testIds = testVectors.map((_, i) => `vec_${i}`);
 		await index.upsert({ ids: testIds, vectors: testVectors });
@@ -193,9 +193,9 @@ describe("DiskIVF Index Tests", () => {
 	});
 
 	test("should create DiskIVF index without explicit dimension", async () => {
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			metric: "euclidean",
 		});
 
@@ -213,7 +213,7 @@ describe("DiskIVF Index Tests", () => {
 describe("Error Handling Tests", () => {
 	const client = createClient();
 
-	(process.env.CYBORGDB_SERVICE_ROOT_KEY ? test : test.skip)(
+	(process.env.CYBORGDB_ROOT_API_KEY ? test : test.skip)(
 		"should handle invalid API key",
 		async () => {
 			const invalidClient = new Client({
@@ -223,9 +223,9 @@ describe("Error Handling Tests", () => {
 			});
 
 			await expect(
-				invalidClient.createIndex({
-					indexName: generateUniqueName(),
-					indexKey: generateRandomKey(),
+				invalidClient.createCollection({
+					collectionName: generateUniqueName(),
+					encryptionKey: generateRandomKey(),
 					dimension: 128,
 					metric: "euclidean",
 				}),
@@ -234,14 +234,14 @@ describe("Error Handling Tests", () => {
 	);
 
 	test("should handle malformed requests", async () => {
-		const indexName = generateUniqueName();
-		const indexKey = generateRandomKey();
+		const collectionName = generateUniqueName();
+		const encryptionKey = generateRandomKey();
 
 		// Negative dimension should be rejected by the server
 		await expect(
-			client.createIndex({
-				indexName,
-				indexKey,
+			client.createCollection({
+				collectionName,
+				encryptionKey,
 				dimension: -1,
 				metric: "euclidean",
 			}),
@@ -249,9 +249,9 @@ describe("Error Handling Tests", () => {
 
 		// Invalid metric should be rejected
 		await expect(
-			client.createIndex({
-				indexName: generateUniqueName(),
-				indexKey: generateRandomKey(),
+			client.createCollection({
+				collectionName: generateUniqueName(),
+				encryptionKey: generateRandomKey(),
 				dimension: 128,
 				metric: "invalid_metric" as any,
 			}),
@@ -269,12 +269,12 @@ describe("Error Handling Tests", () => {
 	});
 
 	test("should handle invalid vector dimensions", async () => {
-		const indexName = generateUniqueName();
-		const indexKey = generateRandomKey();
+		const collectionName = generateUniqueName();
+		const encryptionKey = generateRandomKey();
 
-		const index = await client.createIndex({
-			indexName,
-			indexKey,
+		const index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
@@ -291,18 +291,18 @@ describe("Error Handling Tests", () => {
 				}),
 			).rejects.toThrow();
 		} finally {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		}
 	});
 
 	test("should handle server error responses", async () => {
-		const indexKey = generateRandomKey();
+		const encryptionKey = generateRandomKey();
 
 		// Test empty index name
 		await expect(
-			client.createIndex({
-				indexName: "",
-				indexKey,
+			client.createCollection({
+				collectionName: "",
+				encryptionKey,
 				dimension: 128,
 				metric: "euclidean",
 			}),
@@ -311,9 +311,9 @@ describe("Error Handling Tests", () => {
 		// Test invalid index key format
 		const shortKey = new Uint8Array(8);
 		await expect(
-			client.createIndex({
-				indexName: generateUniqueName(),
-				indexKey: shortKey,
+			client.createCollection({
+				collectionName: generateUniqueName(),
+				encryptionKey: shortKey,
 				dimension: 128,
 				metric: "euclidean",
 			}),
@@ -324,16 +324,16 @@ describe("Error Handling Tests", () => {
 describe("Edge Cases Tests", () => {
 	const client = createClient();
 	let index: any;
-	let indexName: string;
-	let indexKey: Uint8Array;
+	let collectionName: string;
+	let encryptionKey: Uint8Array;
 
 	beforeEach(async () => {
-		indexName = generateUniqueName("edge");
-		indexKey = generateRandomKey();
+		collectionName = generateUniqueName("edge");
+		encryptionKey = generateRandomKey();
 
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
@@ -342,7 +342,7 @@ describe("Edge Cases Tests", () => {
 	afterEach(async () => {
 		if (index) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch (error) {
 				console.error(`Error cleaning up index: ${error}`);
 			}
@@ -422,17 +422,17 @@ describe("Edge Cases Tests", () => {
 		const testIndexName = generateUniqueName("cleanup");
 		const testIndexKey = generateRandomKey();
 
-		const testIndex = await client.createIndex({
-			indexName: testIndexName,
-			indexKey: testIndexKey,
+		const testIndex = await client.createCollection({
+			collectionName: testIndexName,
+			encryptionKey: testIndexKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
 
-		await testIndex.deleteIndex();
+		await testIndex.deleteCollection();
 
 		// Try to delete again - should throw error
-		await expect(testIndex.deleteIndex()).rejects.toThrow();
+		await expect(testIndex.deleteCollection()).rejects.toThrow();
 	});
 
 	test("should handle concurrent operations", async () => {
@@ -558,26 +558,26 @@ describe("Backend Compatibility Tests", () => {
 		const health = await client.getHealth();
 		expect(health).toBeDefined();
 
-		const indexName = generateUniqueName("backend_test");
-		const indexKey = generateRandomKey();
+		const collectionName = generateUniqueName("backend_test");
+		const encryptionKey = generateRandomKey();
 
-		const index = await client.createIndex({
-			indexName,
-			indexKey,
+		const index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
 
-		await index.deleteIndex();
+		await index.deleteCollection();
 	});
 
 	test("should support basic DiskIVF operations", async () => {
-		const indexName = generateUniqueName("lite_test");
-		const indexKey = generateRandomKey();
+		const collectionName = generateUniqueName("lite_test");
+		const encryptionKey = generateRandomKey();
 
-		const index = await client.createIndex({
-			indexName,
-			indexKey,
+		const index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
@@ -604,7 +604,7 @@ describe("Backend Compatibility Tests", () => {
 			});
 			expect(results.results).toBeDefined();
 		} finally {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		}
 	});
 });
@@ -612,15 +612,15 @@ describe("Backend Compatibility Tests", () => {
 describe("Data Integrity Tests", () => {
 	const client = createClient();
 	let index: any;
-	let indexName: string;
-	let indexKey: Uint8Array;
+	let collectionName: string;
+	let encryptionKey: Uint8Array;
 
 	beforeEach(async () => {
-		indexName = generateUniqueName("integrity");
-		indexKey = generateRandomKey();
-		index = await client.createIndex({
-			indexName,
-			indexKey,
+		collectionName = generateUniqueName("integrity");
+		encryptionKey = generateRandomKey();
+		index = await client.createCollection({
+			collectionName,
+			encryptionKey,
 			dimension: 128,
 			metric: "euclidean",
 		});
@@ -629,7 +629,7 @@ describe("Data Integrity Tests", () => {
 	afterEach(async () => {
 		if (index) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch (error) {
 				console.error(`Error cleaning up index: ${error}`);
 			}
@@ -742,12 +742,12 @@ describe("Data Integrity Tests", () => {
 	});
 
 	test("duplicate index name rejected", async () => {
-		// `indexName` already exists (created in beforeEach); recreating it must
+		// `collectionName` already exists (created in beforeEach); recreating it must
 		// fail rather than silently overwrite live data.
 		await expect(
-			client.createIndex({
-				indexName,
-				indexKey: generateRandomKey(),
+			client.createCollection({
+				collectionName,
+				encryptionKey: generateRandomKey(),
 				dimension: 128,
 				metric: "euclidean",
 			}),
@@ -756,9 +756,9 @@ describe("Data Integrity Tests", () => {
 
 	test("wrong key cannot access data", async () => {
 		const name = generateUniqueName("wrongkey");
-		const wrongIndex = await client.createIndex({
-			indexName: name,
-			indexKey: generateRandomKey(),
+		const wrongIndex = await client.createCollection({
+			collectionName: name,
+			encryptionKey: generateRandomKey(),
 			dimension: 128,
 			metric: "euclidean",
 		});
@@ -777,10 +777,13 @@ describe("Data Integrity Tests", () => {
 
 			// Loading with a different key must be rejected.
 			await expect(
-				client.loadIndex({ indexName: name, indexKey: generateRandomKey() }),
+				client.loadCollection({
+					collectionName: name,
+					encryptionKey: generateRandomKey(),
+				}),
 			).rejects.toThrow();
 		} finally {
-			await wrongIndex.deleteIndex();
+			await wrongIndex.deleteCollection();
 		}
 	});
 });

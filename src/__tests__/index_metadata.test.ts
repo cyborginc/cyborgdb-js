@@ -17,10 +17,14 @@ beforeAll(async () => {
 		req.resume();
 		req.on("end", () => {
 			res.writeHead(200, { "Content-Type": "application/json" });
-			if (req.url === "/v1/indexes/describe") {
+			if (req.url === "/v1/collections/describe") {
 				describeCalls++;
 				res.end(
-					JSON.stringify({ index_name: "idx", dimension, metric: "cosine" }),
+					JSON.stringify({
+						collection_name: "idx",
+						dimension,
+						metric: "cosine",
+					}),
 				);
 			} else if (req.url === "/v1/vectors/upsert") {
 				dimension = 2;
@@ -45,9 +49,9 @@ beforeEach(() => {
 });
 
 const load = () =>
-	new Client({ baseUrl, apiKey: "k" }).loadIndex({
-		indexName: "idx",
-		indexKey: new Uint8Array(32),
+	new Client({ baseUrl, apiKey: "k" }).loadCollection({
+		collectionName: "idx",
+		encryptionKey: new Uint8Array(32),
 	});
 
 const upsertOne = (index: Awaited<ReturnType<typeof load>>) =>

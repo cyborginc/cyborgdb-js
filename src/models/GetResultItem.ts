@@ -13,7 +13,7 @@
  */
 
 /**
- * Represents an individual item retrieved from the encrypted index.
+ * Represents an individual item retrieved from the encrypted collection.
  * @export
  * @interface GetResultItem
  */
@@ -25,17 +25,17 @@ export interface GetResultItem {
      */
     id: string;
     /**
-     * Arbitrary JSON object stored alongside the vector. Schemaless — the index's `metadata_schema` governs how fields are indexed, not what may be stored. Nested objects are addressable by dot-path in filters (`loc.city`); dates have no native type, store them as epoch millis.
+     * Arbitrary JSON object stored alongside the vector. Schemaless — the collection's `metadata_schema` governs how fields are indexed, not what may be stored. Nested objects are addressable by dot-path in filters (`loc.city`); dates have no native type, store them as epoch millis.
      * @type {{ [key: string]: any; }}
      * @memberof GetResultItem
      */
     metadata?: { [key: string]: any; } | null;
     /**
-     * Text or associated content stored with the vector. Transported as a JSON string, so it must be valid UTF-8.
+     * The item's text. Present when `include` asks for `document`, or omits `include`; an item stored without text returns an empty string.
      * @type {string}
      * @memberof GetResultItem
      */
-    contents?: string | null;
+    document?: string | null;
     /**
      * The vector representation of the item.
      * @type {Array<number>}
@@ -64,7 +64,7 @@ export function GetResultItemFromJSONTyped(json: any, ignoreDiscriminator: boole
         
         'id': json['id'],
         'metadata': json['metadata'] == null ? undefined : json['metadata'],
-        'contents': json['contents'] == null ? undefined : json['contents'],
+        'document': json['document'] == null ? undefined : json['document'],
         'vector': json['vector'] == null ? undefined : json['vector'],
     };
 }
@@ -82,7 +82,7 @@ export function GetResultItemToJSONTyped(value?: GetResultItem | null, ignoreDis
         
         'id': value['id'],
         'metadata': value['metadata'],
-        'contents': value['contents'],
+        'document': value['document'],
         'vector': value['vector'],
     };
 }

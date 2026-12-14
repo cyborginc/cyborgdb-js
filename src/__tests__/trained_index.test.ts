@@ -20,7 +20,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
 import {
 	Client,
-	type EncryptedIndex,
+	type Collection,
 	type FilterExpression,
 	loadSampleDataset,
 	type SampleDataset,
@@ -72,7 +72,7 @@ function matchesFilter(
 
 describe("trained index (approximate search)", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 	let data: SampleDataset;
 	let ids: string[];
 	let queries: number[][];
@@ -92,9 +92,9 @@ describe("trained index (approximate search)", () => {
 		// `fruits` derives from the dataset's `list` field: ten terms, each in
 		// ~35% of documents. Marking `string` full_text instead would make it
 		// non-filterable and break the example-filter test below.
-		index = await client.createIndex({
-			indexName: `trained_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: `trained_${randomUUID().replace(/-/g, "").slice(0, 8)}`,
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: data.dimension,
 			metric: data.metric as "euclidean" | "squared_euclidean" | "cosine",
 			textFields: ["fruits"],
@@ -133,7 +133,7 @@ describe("trained index (approximate search)", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}

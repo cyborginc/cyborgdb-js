@@ -443,9 +443,9 @@ describe("CyborgDB SSL Verification", () => {
 
 			// Verify that the client still has all expected methods
 			expect(client.generateKey).toBeDefined();
-			expect(client.listIndexes).toBeDefined();
-			expect(client.createIndex).toBeDefined();
-			expect(client.loadIndex).toBeDefined();
+			expect(client.listCollections).toBeDefined();
+			expect(client.createCollection).toBeDefined();
+			expect(client.loadCollection).toBeDefined();
 			expect(client.getHealth).toBeDefined();
 		});
 
@@ -620,7 +620,7 @@ describe("CyborgDB SSL Verification", () => {
 						if (req.url === "/v1/health") {
 							res.writeHead(200, { "Content-Type": "application/json" });
 							res.end(JSON.stringify({ status: "healthy" }));
-						} else if (req.url === "/v1/indexes/list") {
+						} else if (req.url === "/v1/collections/list") {
 							res.writeHead(401, { "Content-Type": "application/json" });
 							res.end(JSON.stringify({ detail: "Invalid API key" }));
 						} else if (req.url?.startsWith("/redirect/")) {
@@ -690,7 +690,7 @@ describe("CyborgDB SSL Verification", () => {
 				baseUrl: `https://localhost:${port}`,
 				apiKey: "bad-key",
 			});
-			await expect(client.listIndexes()).rejects.toBeInstanceOf(
+			await expect(client.listCollections()).rejects.toBeInstanceOf(
 				CyborgDBAuthenticationError,
 			);
 		});

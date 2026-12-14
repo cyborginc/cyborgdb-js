@@ -37,17 +37,17 @@ export interface BinaryVectorBatch {
      */
     dimension: number;
     /**
-     * Optional metadata for each vector.
+     * Optional metadata for each vector: one entry per id, null for an item without.
      * @type {Array<{ [key: string]: any; } | null>}
      * @memberof BinaryVectorBatch
      */
     metadata?: Array<{ [key: string]: any; } | null> | null;
     /**
-     * Optional contents for each vector. Text or associated content stored with the vector. Transported as a JSON string, so it must be valid UTF-8.
+     * Optional text for each vector, stored and returned with it: one entry per id, null for an item without. A binary batch always carries its vectors, so these are never embedded. Transported as JSON strings, so each must be valid UTF-8.
      * @type {Array<string | null>}
      * @memberof BinaryVectorBatch
      */
-    contents?: Array<string | null> | null;
+    document?: Array<string | null> | null;
 }
 
 /**
@@ -74,7 +74,7 @@ export function BinaryVectorBatchFromJSONTyped(json: any, ignoreDiscriminator: b
         'vectorsB64': json['vectors_b64'],
         'dimension': json['dimension'],
         'metadata': json['metadata'] == null ? undefined : json['metadata'],
-        'contents': json['contents'] == null ? undefined : json['contents'],
+        'document': json['document'] == null ? undefined : json['document'],
     };
 }
 
@@ -93,7 +93,7 @@ export function BinaryVectorBatchToJSONTyped(value?: BinaryVectorBatch | null, i
         'vectors_b64': value['vectorsB64'],
         'dimension': value['dimension'],
         'metadata': value['metadata'],
-        'contents': value['contents'],
+        'document': value['document'],
     };
 }
 

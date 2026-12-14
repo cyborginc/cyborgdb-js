@@ -8,7 +8,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 import { flattenResults } from "./test-helpers";
 
 dotenv.config({ path: ".env.local" });
@@ -20,7 +20,7 @@ const DIM = 8;
 
 describe("Query rerankMult", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = new Client({
@@ -29,9 +29,9 @@ describe("Query rerankMult", () => {
 			verifySsl: false,
 		});
 		const name = `rerank_${randomUUID().replace(/-/g, "").slice(0, 8)}`;
-		index = await client.createIndex({
-			indexName: name,
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: name,
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -44,7 +44,7 @@ describe("Query rerankMult", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			/* cleanup */
 		}
