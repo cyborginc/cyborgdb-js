@@ -21,6 +21,7 @@ import {
 	type CreateCollectionRequest,
 	type CreateIndexRequest,
 	EncryptedIndex,
+	type IndexOperationRequest,
 } from "../index";
 import { CyborgVectorStore } from "../integrations/langchain";
 import { startStandIn } from "./test-helpers";
@@ -208,13 +209,53 @@ describe("collection methods", () => {
 		expect(warnings[0]).toContain("the item key 'contents' is deprecated");
 	});
 
-	it("upsert rejects an item with both document and contents", async () => {
+	it("upsert rejects an item whose document and contents differ", async () => {
 		const collection = await loaded();
 		await expect(
 			collection.upsert({
-				items: [{ id: "a", vector: [1, 2], document: "x", contents: "x" }],
+				items: [{ id: "a", vector: [1, 2], document: "x", contents: "y" }],
 			}),
 		).rejects.toThrow(/use only 'document'/);
+	});
+
+	it("upsert takes an item read back by get, with matching document and contents", async () => {
+		const collection = await loaded();
+		standIn.requests.length = 0;
+		await collection.upsert({
+			items: [
+				{ id: "a", vector: [1, 2], document: "x", contents: "x" },
+				{
+					id: "b",
+					vector: [1, 2],
+					document: "é",
+					contents: new TextEncoder().encode("é"),
+				},
+			],
+		});
+		expect(bodies("/vectors/upsert")[0].items).toEqual([
+			{ id: "a", vector: [1, 2], document: "x" },
+			{ id: "b", vector: [1, 2], document: "é" },
+		]);
+		expect(warnings).toEqual([]);
+	});
+
+	it("query rejects a vector together with a document, on either endpoint", async () => {
+		const collection = await loaded();
+		standIn.requests.length = 0;
+		for (const call of [
+			{ queryVectors: [1, 2], queryDocument: "x" },
+			{ queryVectors: [1, 2], queryContents: "x" },
+			{
+				queryVectors: new Float32Array([1, 2]),
+				dimension: 2,
+				queryDocument: "x",
+			},
+		]) {
+			await expect(collection.query(call)).rejects.toThrow(
+				/exactly one of queryVectors and queryDocument/,
+			);
+		}
+		expect(standIn.requests).toEqual([]);
 	});
 
 	it("upsert sends the contents array as document, and warns", async () => {
@@ -275,6 +316,20 @@ describe("exported names", () => {
 		const request: CreateIndexRequest = { collectionName: "c" };
 		const same: CreateCollectionRequest = request;
 		expect(same).toBe(request);
+	});
+
+	it("the deprecated request types keep only their names, not the old fields", () => {
+		// Compile-time checks: ts-jest fails the suite if an error goes away.
+		const create: CreateIndexRequest = {
+			// @ts-expect-error indexName is now collectionName
+			indexName: "c",
+		};
+		const operation: IndexOperationRequest = {
+			collectionName: "c",
+			// @ts-expect-error indexKey is now encryptionKey
+			indexKey: "00",
+		};
+		expect([create, operation]).toHaveLength(2);
 	});
 });
 

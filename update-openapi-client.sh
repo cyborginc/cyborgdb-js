@@ -62,6 +62,12 @@ fetch_spec() {
     log="$WORK/service.log"
     mkdir -p "$data/disk" "$data/tmp"
     url="http://127.0.0.1:$port"
+    # The service starts from $data, so a relative path must be made absolute
+    # first; a bare command still resolves through PATH.
+    case "$bin" in
+        /*) ;;
+        */*) bin="$PWD/$bin" ;;
+    esac
 
     # A clean environment, so no CYBORGDB_* setting or config file from the
     # caller's shell (a KMS registry, a root key) can change what starts.
@@ -146,8 +152,11 @@ const prune = (node, mapKey = null) => {
         }
         out[key] = LITERALS.has(key) ? value : prune(value, NAME_MAPS.has(key) ? key : null);
     }
-    if (Array.isArray(out.required) && out.properties && typeof out.properties === "object") {
-        out.required = out.required.filter((name) => name in out.properties);
+    // Drop only the requirements of properties removed here; a required name
+    // with no direct property (one inherited through allOf, say) stays.
+    if (Array.isArray(out.required) && mapKey === null && node.properties && typeof node.properties === "object") {
+        const removed = new Set(Object.keys(node.properties).filter((name) => deprecated(node.properties[name])));
+        out.required = out.required.filter((name) => !removed.has(name));
     }
     return out;
 };
@@ -158,7 +167,10 @@ for (const [route, item] of Object.entries(spec.paths ?? {})) {
     const kept = Object.fromEntries(
         Object.entries(item).filter(([key, op]) => !(HTTP_METHODS.has(key) && deprecated(op))),
     );
-    if (Object.keys(kept).some((key) => HTTP_METHODS.has(key))) paths[route] = kept;
+    // Drop a route only when it had operations and all were deprecated; a Path
+    // Item with no inline operations (only a $ref, say) stays.
+    const hadOps = Object.keys(item).some((key) => HTTP_METHODS.has(key));
+    if (!hadOps || Object.keys(kept).some((key) => HTTP_METHODS.has(key))) paths[route] = kept;
 }
 spec.paths = paths;
 fs.writeFileSync(dst, `${JSON.stringify(prune(spec), null, 2)}\n`);

@@ -150,14 +150,44 @@ function documentToText(document: unknown, index: number, id: string): string {
 }
 
 /**
- * An item's text, from `document` or its deprecated key `contents`. Both at
- * once is a `CyborgDBValidationError`.
+ * Whether two document values hold the same text: equal strings, or equal
+ * bytes once a string is encoded as UTF-8.
+ */
+function sameText(
+	a: VectorItem["document"],
+	b: VectorItem["document"],
+): boolean {
+	if (a === b) {
+		return true;
+	}
+	if (a == null || b == null) {
+		return false;
+	}
+	try {
+		const bytesOf = (v: NonNullable<VectorItem["document"]>) =>
+			typeof v === "string" ? new TextEncoder().encode(v) : toBytes(v);
+		const x = bytesOf(a);
+		const y = bytesOf(b);
+		return x.length === y.length && x.every((byte, i) => byte === y[i]);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * An item's text, from `document` or its deprecated key `contents`. Both with
+ * the same text is accepted, so an item read back by `get()` (which carries
+ * both) can be upserted as is; both with different text is a
+ * `CyborgDBValidationError`.
  */
 function itemDocument(item: VectorItem): VectorItem["document"] {
 	if (item.contents !== undefined) {
 		if (item.document !== undefined) {
+			if (sameText(item.document, item.contents)) {
+				return item.document;
+			}
 			throw new CyborgDBValidationError(
-				"an item has both 'document' and its deprecated name 'contents'; use only 'document'",
+				"an item has both 'document' and its deprecated name 'contents', with different text; use only 'document'",
 			);
 		}
 		warnDeprecated("the item key 'contents'", "'document'");
@@ -838,6 +868,16 @@ export class Collection {
 			"queryContents",
 			queryContents,
 		);
+		// The contract takes exactly one of the two. Checked here, before the
+		// Float32Array path, which has no field for a document.
+		const hasVectors =
+			queryVectors instanceof Float32Array ||
+			(Array.isArray(queryVectors) && queryVectors.length > 0);
+		if (hasVectors && queryDocument) {
+			throw new CyborgDBValidationError(
+				"Invalid query call: send exactly one of queryVectors and queryDocument",
+			);
+		}
 		const includeFields = checkQueryInclude(include);
 
 		// Route to binary endpoint if queryVectors is Float32Array

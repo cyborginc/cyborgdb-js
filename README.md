@@ -208,12 +208,20 @@ throws a `CyborgDBValidationError`.
 | `query({ queryContents })` | `query({ queryDocument })` |
 | `CreateIndexRequest`, `IndexOperationRequest` (types) | `CreateCollectionRequest`, `CollectionOperationRequest` |
 
+The deprecated type names alias the new types, fields included: a value typed
+`CreateIndexRequest` or `IndexOperationRequest` uses `collectionName` and
+`encryptionKey`, and `indexName` / `indexKey` no longer type-check there. The
+SDK methods themselves (`createIndex()`, `loadIndex()`, `indexKey:`) still
+accept the old names.
+
 Results keep the old keys alongside the new ones for now: `get()` items carry
 `contents` next to `document`, `describe()` carries `indexName` next to
 `collectionName`, errors carry `indexName` next to `collectionName`, and
 `getTrainingStatus()` carries `trainingIndexes` and `queuedIndexes` next to
-`trainingCollections` and `queuedCollections`. `listIds()` now returns only
-`{ ids }`; use `ids.length` for the count.
+`trainingCollections` and `queuedCollections`. `getTrainingStatus()` no longer
+returns `retrainThreshold`, and nothing replaces it: in JavaScript it reads as
+`undefined`, and TypeScript code that uses it no longer compiles. `listIds()`
+now returns only `{ ids }`; use `ids.length` for the count.
 
 ## Supported runtimes
 

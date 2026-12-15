@@ -663,10 +663,16 @@ export function createAdapter(
 	function jsonUpsertOptions(params: Params): UpsertOptions {
 		if ("items" in params) {
 			const options = pickParams<UpsertOptions>(params, { items: "items" });
-			// The protocol's item key `contents` is the SDK's `document`.
+			// The protocol's item key `contents` is the SDK's `document`. An item
+			// carrying both goes through unchanged, so the SDK judges the pair.
 			if (Array.isArray(options.items)) {
 				options.items = options.items.map((item) => {
-					if (!isPlainObject(item) || !("contents" in item)) return item;
+					if (
+						!isPlainObject(item) ||
+						!("contents" in item) ||
+						"document" in item
+					)
+						return item;
 					const { contents, ...rest } = item as Params;
 					return { ...rest, document: contents };
 				}) as UpsertOptions["items"];

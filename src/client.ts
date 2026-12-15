@@ -53,9 +53,9 @@ export interface CollectionSettings {
  *   cryptographically. A user client calls
  *   `loadCollection({ collectionName })` with **no** `encryptionKey` (the
  *   service resolves it), then performs the data operations its permissions
- *   allow. User keys work only against KMS-backed collections (the service
- *   must be able to resolve the key server-side); a collection created with
- *   an `encryptionKey` has no server-side key to resolve for a user.
+ *   allow. This holds for KMS-backed collections and for collections created
+ *   with an `encryptionKey` alike: `createUser` wraps the collection's key for
+ *   the user, so the user never holds it.
  */
 /**
  * Reject a `baseUrl` that is not an http(s) URL. `new URL()` throws on
@@ -401,7 +401,7 @@ export class CyborgDB {
 	 * @param storagePrecision Optional on-disk rerank-vector precision. `'float32'`
 	 *   (default) or `'float16'` (half the storage), or a TurboQuant tier
 	 *   `'tq12'` / `'tq8'` / `'tq6'` / `'tq4'` (12/8/6/4 bits per dim) that trades
-	 *   storage for a small recall/latency cost. `'tq4'` requires the cosine
+	 *   storage for a small recall/latency cost. Every tier works with every
 	 *   metric. Chosen at create time and immutable.
 	 * @param metadataSchema Optional per-field metadata indexing policy, fixed at
 	 *   create time: `{ title: { filterable: true, pattern: true } }`. Fields left
@@ -449,10 +449,11 @@ export class CyborgDB {
 			"indexKey",
 			indexKey,
 		);
-		// Local guard mirrored from the py/go SDKs: at least one of the two.
+		// Local guard mirrored from the py/go SDKs: one of the two must be set.
+		// Both set is forwarded, and the service rejects it.
 		if (encryptionKey === undefined && kmsName === undefined) {
 			throw new CyborgDBValidationError(
-				"createCollection requires encryptionKey, kmsName, or both",
+				"createCollection requires exactly one of encryptionKey or kmsName",
 			);
 		}
 		// Validate the key only when present (still must be 32 bytes).
@@ -567,7 +568,8 @@ export class CyborgDB {
 	 * Establishes a connection to a previously created collection using its
 	 * name and (optionally) its encryption key. For a KMS-backed collection the
 	 * service resolves the key itself, so `encryptionKey` is optional. For a
-	 * collection created with an `encryptionKey`, it is required.
+	 * collection created with an `encryptionKey`, it is required, except for a
+	 * client using a user key from `createUser`, which needs none.
 	 *
 	 * @param collectionName Name of the existing collection to load
 	 * @param encryptionKey 32-byte encryption key (omit for a KMS-backed collection)

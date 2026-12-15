@@ -42,7 +42,7 @@ async function serve(
 
 const ok = (res: ServerResponse) => {
 	res.writeHead(200, { "Content-Type": "application/json" });
-	res.end(JSON.stringify({ indexes: [] }));
+	res.end(JSON.stringify({ collections: ["a", "b"] }));
 };
 
 describe("replay on dropped connection", () => {
@@ -56,7 +56,7 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			await expect(client.listCollections()).resolves.toEqual([]);
+			await expect(client.listCollections()).resolves.toEqual(["a", "b"]);
 			expect(srv.attempts()).toBe(2);
 		} finally {
 			await srv.close();
