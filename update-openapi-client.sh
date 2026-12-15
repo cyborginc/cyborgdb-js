@@ -81,7 +81,9 @@ fetch_spec() {
         if ! kill -0 "$SERVICE_PID" 2>/dev/null; then
             break
         fi
-        if health="$(curl -fsS "$url/v1/health" 2>/dev/null)"; then
+        # Bounded, so a service that accepts but never answers can't stall
+        # the loop.
+        if health="$(curl -fsS --max-time 2 "$url/v1/health" 2>/dev/null)"; then
             break
         fi
         sleep 1
@@ -94,7 +96,7 @@ fetch_spec() {
 
     SOURCE="cyborgdb-service $(node -e 'console.log(JSON.parse(process.argv[1]).version ?? "?")' "$health")"
 
-    curl -fsS "$url/v1/openapi.json" -o "$WORK/served.json"
+    curl -fsS --max-time 30 "$url/v1/openapi.json" -o "$WORK/served.json"
     kill "$SERVICE_PID" 2>/dev/null || true
     wait "$SERVICE_PID" 2>/dev/null || true
     SERVICE_PID=""
@@ -112,6 +114,17 @@ elif [ -n "${CYBORGDB_SERVICE_BIN:-}" ]; then
 else
     echo "Spec: served by the newest cyborgdb-service"
     python3 -m venv "$WORK/venv"
+    # Public PyPI has only releases, so without the CodeArtifact index this
+    # would quietly generate from the last release's contract. An index from
+    # pip's own config (pip.conf) counts as well as PIP_INDEX_URL.
+    pip_config="$("$WORK/venv/bin/pip" config list 2>/dev/null || true)"
+    if [ -z "${PIP_INDEX_URL:-}${PIP_EXTRA_INDEX_URL:-}" ] && [[ "$pip_config" != *index-url* ]]; then
+        echo "Error: no package index is configured, so pip would install the last" >&2
+        echo "cyborgdb-service release from public PyPI rather than a build of service" >&2
+        echo "main. Set PIP_INDEX_URL to the CodeArtifact cyborg-dev index, or set" >&2
+        echo "CYBORGDB_SPEC or CYBORGDB_SERVICE_BIN." >&2
+        exit 1
+    fi
     "$WORK/venv/bin/pip" install --quiet --disable-pip-version-check --pre cyborgdb-service
     fetch_spec "$WORK/venv/bin/cyborgdb-service"
     SPEC_BASE="$WORK"
@@ -162,8 +175,22 @@ const prune = (node, mapKey = null) => {
 };
 
 const spec = JSON.parse(fs.readFileSync(src, "utf8"));
+// A local Path Item reference ("#/components/pathItems/..."), resolved so its
+// operations are filtered like inline ones. Other references stay as they are.
+const resolveLocal = (ref) =>
+    ref.slice(2).split("/")
+        .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"))
+        .reduce((node, key) => (node !== null && typeof node === "object" ? node[key] : undefined), spec);
 const paths = {};
-for (const [route, item] of Object.entries(spec.paths ?? {})) {
+for (const [route, raw] of Object.entries(spec.paths ?? {})) {
+    let item = raw;
+    if (typeof raw.$ref === "string" && raw.$ref.startsWith("#/")) {
+        const target = resolveLocal(raw.$ref);
+        if (target !== null && typeof target === "object") {
+            const { $ref, ...siblings } = raw;
+            item = { ...target, ...siblings };
+        }
+    }
     const kept = Object.fromEntries(
         Object.entries(item).filter(([key, op]) => !(HTTP_METHODS.has(key) && deprecated(op))),
     );
