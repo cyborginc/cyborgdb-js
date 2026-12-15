@@ -75,6 +75,7 @@ export {
 // Export custom strongly-typed interfaces
 export {
 	BM25Description,
+	CollectionDescription,
 	DeleteResponse,
 	EmbeddingModel,
 	FilterExpression,

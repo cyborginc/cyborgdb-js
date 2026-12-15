@@ -298,9 +298,9 @@ jobs:
         env:
           CYBORGDB_ROOT_API_KEY: ${{ env.CYBORGDB_LICENSE_KEY }}
           CYBORGDB_API_KEY: ${{ env.CYBORGDB_LICENSE_KEY }}
-          # Same registry slots and BYOK credentials as the main test step —
-          # user keys resolve the index KEK server-side, so RBAC only works
-          # against a KMS-backed index.
+          # Same registry slots and BYOK credentials as the main test step:
+          # the live RBAC suite creates its indexes KMS-backed, so it needs a
+          # KMS slot. (User keys work on encryptionKey collections too.)
           CYBORGDB_KMS_NAME_REAL: aws-kms-self-test
           CYBORGDB_KMS_NAME_SM: aws-secrets-self-test
           CYBORGDB_CONFIG_FILE: ${{ runner.temp }}/cyborgdb.yaml

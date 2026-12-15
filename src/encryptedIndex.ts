@@ -39,10 +39,10 @@ import type {
 import type { ServiceApis } from "./serviceApis";
 import type {
 	BM25Description,
+	CollectionDescription,
 	DeleteResponse,
 	FilterExpression,
 	GetResultItem,
-	IndexDescription,
 	QueryResponse,
 	TrainResponse,
 	UpsertResponse,
@@ -338,7 +338,7 @@ export class Collection {
 	 *
 	 * @returns Promise with the collection description
 	 */
-	public async describe(): Promise<IndexDescription> {
+	public async describe(): Promise<CollectionDescription> {
 		const response = await this.describeCollection();
 		return {
 			collectionName: response.collectionName,

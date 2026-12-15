@@ -203,6 +203,7 @@ throws a `CyborgDBValidationError`.
 | `EncryptedIndex` | `Collection` |
 | `indexName`, `indexKey` | `collectionName`, `encryptionKey` |
 | `deleteIndex()`, `getIndexName()` | `deleteCollection()`, `getCollectionName()` |
+| `IndexDescription` (type) | `CollectionDescription` |
 | item key `contents`, `include: ['contents']` | `document`, `include: ['document']` |
 | `upsert({ contents: [...] })` | `upsert({ documents: [...] })` |
 | `query({ queryContents })` | `query({ queryDocument })` |

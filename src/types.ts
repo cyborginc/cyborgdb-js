@@ -209,7 +209,7 @@ export interface BM25Description {
  * Result of `Collection.describe()`: the collection's configuration and state
  * from one describe call.
  */
-export interface IndexDescription {
+export interface CollectionDescription {
 	collectionName: string;
 	/** @deprecated Use `collectionName`, which holds the same value. */
 	indexName: string;
@@ -240,6 +240,9 @@ export interface IndexDescription {
 	/** Present only when the collection was created with an embedding model. */
 	embeddingModel?: string;
 }
+
+/** @deprecated Use `CollectionDescription`. */
+export type IndexDescription = CollectionDescription;
 
 /**
  * Result of `Client.getTrainingStatus()`.

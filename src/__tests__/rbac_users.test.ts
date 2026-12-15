@@ -15,9 +15,10 @@
  *   * `listUsers` / `deleteUser` let the root enumerate and revoke;
  *     after a delete the user's key stops working immediately.
  *
- * User keys resolve the index KEK server-side, so they only work
- * against **KMS-backed** indexes. The suite is therefore gated on both
- * the root key and a KMS registry slot:
+ * User keys open an index through the user's own wrapped key, so they
+ * work on both KMS-backed and encryptionKey collections. This live suite
+ * creates its indexes KMS-backed, so it is gated on both the root key and
+ * a KMS registry slot:
  *
  *   - CYBORGDB_ROOT_API_KEY — the service's admin key (RBAC must be
  *     enabled).
@@ -385,8 +386,72 @@ describeIfRbac("CyborgDB RBAC — user management", () => {
 	});
 });
 
-// The live suite above uses KMS-backed indexes only, so it never exercises the
-// SDK-supplied-key path. This checks that path against a local stand-in.
+// A user key opens an encryptionKey collection without that key: the service
+// unwraps the index through the user's own wrapped key. Needs only the root
+// key, so it runs where no KMS slot is configured.
+const describeIfRoot = ROOT_API_KEY ? describe : describe.skip;
+
+describeIfRoot(
+	"CyborgDB RBAC — user key on an encryptionKey collection",
+	() => {
+		let index: Collection;
+		let collectionName: string;
+
+		beforeAll(async () => {
+			const root = new Client({
+				baseUrl: BASE_URL,
+				apiKey: ROOT_API_KEY,
+				verifySsl: false,
+			});
+			collectionName = `rbac_userkey_test_${Date.now().toString(36)}`;
+			index = (await root.createCollection({
+				collectionName,
+				encryptionKey: Client.generateKey(),
+				dimension: DIMENSION,
+			})) as Collection;
+			await index.upsert({ items: seed() });
+		});
+
+		afterAll(async () => {
+			try {
+				if (index) await index.deleteCollection();
+			} catch {
+				/* ignore */
+			}
+		});
+
+		it("read user loads with no key, queries, and cannot write", async () => {
+			// The root's Collection carries the encryption key, which managing
+			// users on this kind of collection requires.
+			const out = await index.createUser({ permissions: ["read"] });
+			try {
+				const userClient = new Client({
+					baseUrl: BASE_URL,
+					apiKey: out.apiKey,
+					verifySsl: false,
+				});
+				const reader = await userClient.loadCollection({ collectionName });
+				const results = await reader.query({
+					queryVectors: [0.1, 0.2, 0.3, 0.4],
+					topK: 1,
+				});
+				expect(Array.isArray(results.results)).toBe(true);
+				expect((results.results as unknown[]).length).toBeGreaterThanOrEqual(1);
+				await expect(
+					reader.upsert({
+						items: [{ id: "z", vector: [0.0, 0.0, 0.0, 1.0] }],
+					}),
+				).rejects.toThrow();
+			} finally {
+				await index.deleteUser({ userId: out.userId });
+			}
+		});
+	},
+);
+
+// The live suites above run against the real service; this checks the exact
+// requests the SDK sends for user management on an SDK-supplied-key index,
+// against a local stand-in.
 describe("user management on an SDK-supplied-key index", () => {
 	const encryptionKey = new Uint8Array(32).fill(0xab);
 	const indexKeyHex = "ab".repeat(32);

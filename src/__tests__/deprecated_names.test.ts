@@ -18,9 +18,11 @@ import { CyborgDBError, CyborgDBValidationError } from "../errors";
 import {
 	Client,
 	Collection,
+	type CollectionDescription,
 	type CreateCollectionRequest,
 	type CreateIndexRequest,
 	EncryptedIndex,
+	type IndexDescription,
 	type IndexOperationRequest,
 } from "../index";
 import { CyborgVectorStore } from "../integrations/langchain";
@@ -194,7 +196,12 @@ describe("collection methods", () => {
 	});
 
 	it("describe carries indexName", async () => {
-		const description = await (await loaded()).describe();
+		const description: CollectionDescription = await (
+			await loaded()
+		).describe();
+		// The deprecated type name still compiles as the same type.
+		const old: IndexDescription = description;
+		expect(old).toBe(description);
 		expect(description.collectionName).toBe("c");
 		expect(description.indexName).toBe("c");
 	});
