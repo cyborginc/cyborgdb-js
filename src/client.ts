@@ -40,13 +40,13 @@ export interface CollectionSettings {
  * Provides an interface to interact with CyborgDB vector database service.
  *
  * The `apiKey` passed at construction is sent as the `X-API-Key` header on
- * every request and may be any of three kinds, depending on how the service
- * is deployed:
+ * every request. What it must be depends on how the service is deployed:
  *
- * - **Single service key** — the default; the one `CYBORGDB_API_KEY` the
- *   service was started with. Full access, no RBAC.
+ * - **No authentication** — the default, when the service runs without
+ *   `CYBORGDB_ROOT_API_KEY`. Every request is accepted, so `apiKey` can be
+ *   omitted.
  * - **Root key** — when the service runs with `CYBORGDB_ROOT_API_KEY` set,
- *   RBAC is on. A client using the root key has admin access and can mint
+ *   every request needs a key. The root key has admin access and can mint
  *   per-user keys via {@link Collection.createUser}.
  * - **User key** (`cdbk_...`) — minted by `createUser` and scoped to one
  *   collection with `read` / `write` permissions enforced
