@@ -13,7 +13,7 @@
  */
 
 /**
- * Represents a vectorized item for storage in the encrypted index.
+ * Represents a vectorized item for storage in the encrypted collection.
  * @export
  * @interface VectorItem
  */
@@ -25,19 +25,19 @@ export interface VectorItem {
      */
     id: string;
     /**
-     * The vector representation of the item.
+     * The vector representation of the item. Required unless the item has a non-empty `document` and the collection has an `embedding_model`, in which case the service embeds the `document`. An item with both keeps its `vector`.
      * @type {Array<number>}
      * @memberof VectorItem
      */
     vector?: Array<number> | null;
     /**
-     * Text or associated content stored with the vector. Transported as a JSON string, so it must be valid UTF-8.
+     * The item's text, stored and returned with it. On a collection created with an `embedding_model`, an item sent without a `vector` is embedded by the service from its `document`; on a collection without one, every item needs a `vector`. Transported as a JSON string, so it must be valid UTF-8.
      * @type {string}
      * @memberof VectorItem
      */
-    contents?: string | null;
+    document?: string | null;
     /**
-     * Arbitrary JSON object stored alongside the vector. Schemaless — the index's `metadata_schema` governs how fields are indexed, not what may be stored. Nested objects are addressable by dot-path in filters (`loc.city`); dates have no native type, store them as epoch millis.
+     * Arbitrary JSON object stored alongside the vector. Schemaless — the collection's `metadata_schema` governs how fields are indexed, not what may be stored. Nested objects are addressable by dot-path in filters (`loc.city`); dates have no native type, store them as epoch millis.
      * @type {{ [key: string]: any; }}
      * @memberof VectorItem
      */
@@ -64,7 +64,7 @@ export function VectorItemFromJSONTyped(json: any, ignoreDiscriminator: boolean)
         
         'id': json['id'],
         'vector': json['vector'] == null ? undefined : json['vector'],
-        'contents': json['contents'] == null ? undefined : json['contents'],
+        'document': json['document'] == null ? undefined : json['document'],
         'metadata': json['metadata'] == null ? undefined : json['metadata'],
     };
 }
@@ -82,7 +82,7 @@ export function VectorItemToJSONTyped(value?: VectorItem | null, ignoreDiscrimin
         
         'id': value['id'],
         'vector': value['vector'],
-        'contents': value['contents'],
+        'document': value['document'],
         'metadata': value['metadata'],
     };
 }

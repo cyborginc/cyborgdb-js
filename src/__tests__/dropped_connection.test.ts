@@ -42,7 +42,7 @@ async function serve(
 
 const ok = (res: ServerResponse) => {
 	res.writeHead(200, { "Content-Type": "application/json" });
-	res.end(JSON.stringify({ indexes: [] }));
+	res.end(JSON.stringify({ collections: ["a", "b"] }));
 };
 
 describe("replay on dropped connection", () => {
@@ -56,7 +56,7 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			await expect(client.listIndexes()).resolves.toEqual([]);
+			await expect(client.listCollections()).resolves.toEqual(["a", "b"]);
 			expect(srv.attempts()).toBe(2);
 		} finally {
 			await srv.close();
@@ -69,7 +69,7 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			await expect(client.listIndexes()).rejects.toBeInstanceOf(
+			await expect(client.listCollections()).rejects.toBeInstanceOf(
 				CyborgDBTransportError,
 			);
 			expect(srv.attempts()).toBe(2);
@@ -85,7 +85,7 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			await expect(client.listIndexes()).rejects.toBeInstanceOf(
+			await expect(client.listCollections()).rejects.toBeInstanceOf(
 				CyborgDBServiceError,
 			);
 			expect(srv.attempts()).toBe(1);
@@ -98,7 +98,7 @@ describe("replay on dropped connection", () => {
 		const srv = await serve(() => {});
 		await srv.close();
 		const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-		await expect(client.listIndexes()).rejects.toBeInstanceOf(
+		await expect(client.listCollections()).rejects.toBeInstanceOf(
 			CyborgDBTransportError,
 		);
 	});
@@ -110,9 +110,9 @@ describe("replay on dropped connection", () => {
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
 			await expect(
-				client.createIndex({
-					indexName: "idx",
-					indexKey: new Uint8Array(32),
+				client.createCollection({
+					collectionName: "idx",
+					encryptionKey: new Uint8Array(32),
 					dimension: 4,
 				}),
 			).rejects.toBeInstanceOf(CyborgDBTransportError);
@@ -124,7 +124,7 @@ describe("replay on dropped connection", () => {
 
 	const describeBody = (dimension: number) =>
 		JSON.stringify({
-			index_name: "idx",
+			collection_name: "idx",
 			is_trained: false,
 			index_type: "ivfflat",
 			training_state: "untrained",
@@ -137,7 +137,7 @@ describe("replay on dropped connection", () => {
 	it("replays a binary upsert whose connection dropped", async () => {
 		let upsertAttempts = 0;
 		const srv = await serve((_attempt, req, res) => {
-			if (req.url?.endsWith("/v1/indexes/describe")) {
+			if (req.url?.endsWith("/v1/collections/describe")) {
 				res.writeHead(200, { "Content-Type": "application/json" });
 				res.end(describeBody(4));
 				return;
@@ -152,9 +152,9 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			const index = await client.loadIndex({
-				indexName: "idx",
-				indexKey: new Uint8Array(32),
+			const index = await client.loadCollection({
+				collectionName: "idx",
+				encryptionKey: new Uint8Array(32),
 			});
 			await expect(
 				index.upsert({ ids: ["a", "b"], vectors: new Float32Array(8) }),
@@ -169,7 +169,7 @@ describe("replay on dropped connection", () => {
 		const upsertKeys: Array<string | undefined> = [];
 		const readKeys: Array<string | undefined> = [];
 		const srv = await serve((_attempt, req, res) => {
-			if (req.url?.endsWith("/v1/indexes/describe")) {
+			if (req.url?.endsWith("/v1/collections/describe")) {
 				readKeys.push(req.headers["idempotency-key"] as string | undefined);
 				res.writeHead(200, { "Content-Type": "application/json" });
 				res.end(describeBody(4));
@@ -185,9 +185,9 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			const index = await client.loadIndex({
-				indexName: "idx",
-				indexKey: new Uint8Array(32),
+			const index = await client.loadCollection({
+				collectionName: "idx",
+				encryptionKey: new Uint8Array(32),
 			});
 			await index.upsert({ ids: ["a"], vectors: new Float32Array(4) });
 			await index.upsert({ ids: ["b"], vectors: new Float32Array(4) });
@@ -214,7 +214,7 @@ describe("replay on dropped connection", () => {
 		let upsertAttempts = 0;
 		let upsertResponses = 0;
 		const srv = await serve((_attempt, req, res) => {
-			if (req.url?.endsWith("/v1/indexes/describe")) {
+			if (req.url?.endsWith("/v1/collections/describe")) {
 				res.writeHead(200, { "Content-Type": "application/json" });
 				res.end(describeBody(dimension));
 				return;
@@ -230,9 +230,9 @@ describe("replay on dropped connection", () => {
 		});
 		try {
 			const client = new CyborgDB({ baseUrl: srv.url, apiKey: "test-key" });
-			const index = await client.loadIndex({
-				indexName: "idx",
-				indexKey: new Uint8Array(32),
+			const index = await client.loadCollection({
+				collectionName: "idx",
+				encryptionKey: new Uint8Array(32),
 			});
 			await expect(
 				index.upsert({

@@ -13,23 +13,23 @@
  */
 
 /**
- * Request model for retrieving specific vectors from the index.
+ * Request model for retrieving specific vectors from the collection.
  * @export
  * @interface GetRequest
  */
 export interface GetRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof GetRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof GetRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * List of vector item IDs to retrieve.
      * @type {Array<string>}
@@ -37,7 +37,7 @@ export interface GetRequest {
      */
     ids: Array<string>;
     /**
-     * List of fields to include in the response. Defaults to `["vector", "contents", "metadata"]`.
+     * List of fields to include in the response. Defaults to `["vector", "document", "metadata"]`. `contents` is a deprecated alias for `document` and will be removed: the response names the text the way the request did, `document`, `contents`, or both if both are asked for.
      * @type {Array<GetRequestIncludeEnum>}
      * @memberof GetRequest
      */
@@ -50,8 +50,9 @@ export interface GetRequest {
  */
 export const GetRequestIncludeEnum = {
     Vector: 'vector',
-    Contents: 'contents',
-    Metadata: 'metadata'
+    Document: 'document',
+    Metadata: 'metadata',
+    Contents: 'contents'
 } as const;
 export type GetRequestIncludeEnum = typeof GetRequestIncludeEnum[keyof typeof GetRequestIncludeEnum];
 
@@ -60,7 +61,6 @@ export type GetRequestIncludeEnum = typeof GetRequestIncludeEnum[keyof typeof Ge
  * Check if a given object implements the GetRequest interface.
  */
 export function instanceOfGetRequest(value: object): value is GetRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     if (!('ids' in value) || value['ids'] === undefined) return false;
     return true;
 }
@@ -75,8 +75,8 @@ export function GetRequestFromJSONTyped(json: any, ignoreDiscriminator: boolean)
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'ids': json['ids'],
         'include': json['include'] == null ? undefined : json['include'],
     };
@@ -93,8 +93,8 @@ export function GetRequestToJSONTyped(value?: GetRequest | null, ignoreDiscrimin
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'ids': value['ids'],
         'include': value['include'],
     };

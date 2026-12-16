@@ -9,12 +9,12 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "@jest/globals";
 import * as dotenv from "dotenv";
-import { Client, type EncryptedIndex } from "../index";
+import { Client, type Collection } from "../index";
 import {
-	CreateIndexRequestToJSON,
+	CollectionOperationRequestToJSON,
+	CreateCollectionRequestToJSON,
 	DeleteRequestToJSON,
 	GetRequestToJSON,
-	IndexOperationRequestToJSON,
 	ListIDsRequestToJSON,
 	QueryMetadataRequestToJSON,
 	QueryRequestToJSON,
@@ -109,7 +109,7 @@ describe("CyborgDB API Contract Tests", () => {
 		// Cleanup both indexes
 		try {
 			if (testIndex) {
-				await testIndex.deleteIndex();
+				await testIndex.deleteCollection();
 			}
 		} catch (error) {
 			console.log("Cleanup error for main index:", error);
@@ -117,7 +117,7 @@ describe("CyborgDB API Contract Tests", () => {
 
 		try {
 			if (embeddingIndex) {
-				await embeddingIndex.deleteIndex();
+				await embeddingIndex.deleteCollection();
 			}
 		} catch (error) {
 			console.log("Cleanup error for embedding index:", error);
@@ -216,9 +216,9 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("05 - Client.listIndexes()", () => {
+	describe("05 - Client.listCollections()", () => {
 		it("should return array of index names", async () => {
-			const indexes = await client.listIndexes();
+			const indexes = await client.listCollections();
 
 			expect(Array.isArray(indexes)).toBe(true);
 			indexes.forEach((name: string) => {
@@ -228,19 +228,36 @@ describe("CyborgDB API Contract Tests", () => {
 	});
 
 	describe("05a - Client.getTrainingStatus()", () => {
-		it("should return exactly trainingIndexes and retrainThreshold", async () => {
+		it("should return exactly the six training-status fields", async () => {
 			const status = await client.getTrainingStatus();
 
 			validateExactKeys(
 				status,
-				new Set(["trainingIndexes", "retrainThreshold"]),
+				new Set([
+					"trainingCollections",
+					"queuedCollections",
+					"currentlyTraining",
+					"workerRunning",
+					"trainingIndexes",
+					"queuedIndexes",
+				]),
 				"getTrainingStatus() result",
 			);
-			expect(Array.isArray(status.trainingIndexes)).toBe(true);
-			status.trainingIndexes.forEach((name: string) => {
-				expect(typeof name).toBe("string");
-			});
-			expect(Number.isInteger(status.retrainThreshold)).toBe(true);
+			for (const list of [
+				status.trainingCollections,
+				status.queuedCollections,
+				status.trainingIndexes,
+				status.queuedIndexes,
+			]) {
+				expect(Array.isArray(list)).toBe(true);
+				list.forEach((name: string) => {
+					expect(typeof name).toBe("string");
+				});
+			}
+			expect(status.trainingIndexes).toEqual(status.trainingCollections);
+			expect(status.queuedIndexes).toEqual(status.queuedCollections);
+			expect(typeof status.currentlyTraining).toBe("string");
+			expect(typeof status.workerRunning).toBe("boolean");
 		});
 	});
 
@@ -272,32 +289,32 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("07 - Client.createIndex()", () => {
+	describe("07 - Client.createCollection()", () => {
 		it("should create DiskIVF index with explicit dimension and custom metric", async () => {
 			const tempIndexName = `temp_diskivf_${Date.now().toString(36)}`;
 			const tempIndexKey = Client.generateKey();
 
-			const index = await client.createIndex({
-				indexName: tempIndexName,
-				indexKey: tempIndexKey,
+			const index = await client.createCollection({
+				collectionName: tempIndexName,
+				encryptionKey: tempIndexKey,
 				dimension,
 				metric: "cosine",
 			});
 
 			expect(index).toBeDefined();
-			expect(await index.getIndexName()).toBe(tempIndexName);
+			expect(await index.getCollectionName()).toBe(tempIndexName);
 			expect(await index.getDimension()).toBe(dimension);
 
-			await index.deleteIndex();
+			await index.deleteCollection();
 		});
 
 		it("should create DiskIVF index without dimension (auto-detected on upsert)", async () => {
 			const tempIndexName = `temp_diskivf_auto_${Date.now().toString(36)}`;
 			const tempIndexKey = Client.generateKey();
 
-			const index = await client.createIndex({
-				indexName: tempIndexName,
-				indexKey: tempIndexKey,
+			const index = await client.createCollection({
+				collectionName: tempIndexName,
+				encryptionKey: tempIndexKey,
 			});
 
 			// The point of the test is the auto-detection, so assert it: the index
@@ -308,16 +325,16 @@ describe("CyborgDB API Contract Tests", () => {
 			});
 			expect(await index.getDimension()).toBe(64);
 
-			await index.deleteIndex();
+			await index.deleteCollection();
 		});
 
 		it("should create DiskIVF index with float16 storagePrecision", async () => {
 			const tempIndexName = `temp_fp16_${Date.now().toString(36)}`;
 			const tempIndexKey = Client.generateKey();
 
-			const index = await client.createIndex({
-				indexName: tempIndexName,
-				indexKey: tempIndexKey,
+			const index = await client.createCollection({
+				collectionName: tempIndexName,
+				encryptionKey: tempIndexKey,
 				dimension,
 				metric: "cosine",
 				storagePrecision: "float16",
@@ -335,13 +352,13 @@ describe("CyborgDB API Contract Tests", () => {
 			expect(rows).toHaveLength(1);
 			expect(rows[0].id).toBe("probe");
 
-			await index.deleteIndex();
+			await index.deleteCollection();
 		});
 
 		it("should create index with embedding model", async () => {
-			embeddingIndex = await client.createIndex({
-				indexName: embeddingIndexName,
-				indexKey: embeddingIndexKey,
+			embeddingIndex = await client.createCollection({
+				collectionName: embeddingIndexName,
+				encryptionKey: embeddingIndexKey,
 				embeddingModel: "all-MiniLM-L6-v2",
 			});
 
@@ -357,39 +374,39 @@ describe("CyborgDB API Contract Tests", () => {
 			const dupTestKey = Client.generateKey();
 
 			// Create first index
-			const firstIndex = await client.createIndex({
-				indexName: dupTestName,
-				indexKey: dupTestKey,
+			const firstIndex = await client.createCollection({
+				collectionName: dupTestName,
+				encryptionKey: dupTestKey,
 			});
 
 			// Try to create duplicate - should fail
 			await expect(
-				client.createIndex({
-					indexName: dupTestName,
-					indexKey: dupTestKey,
+				client.createCollection({
+					collectionName: dupTestName,
+					encryptionKey: dupTestKey,
 				}),
 			).rejects.toThrow();
 
 			// Clean up
-			await firstIndex.deleteIndex();
+			await firstIndex.deleteCollection();
 		});
 
 		it("should reject unexpected parameters", async () => {
 			const invalidParams = {
-				indexName: `temp_unexpected_${Date.now()}`,
-				indexKey: Client.generateKey(),
+				collectionName: `temp_unexpected_${Date.now()}`,
+				encryptionKey: Client.generateKey(),
 				unexpectedParam: "should fail",
 			};
 
-			const result = await client.createIndex(invalidParams as any);
+			const result = await client.createCollection(invalidParams as any);
 			expect(result).toBeDefined();
-			await result.deleteIndex();
+			await result.deleteCollection();
 		});
 
 		it("should create main test index for subsequent tests", async () => {
-			testIndex = await client.createIndex({
-				indexName: testIndexName,
-				indexKey: testIndexKey,
+			testIndex = await client.createCollection({
+				collectionName: testIndexName,
+				encryptionKey: testIndexKey,
 				dimension,
 				metric: "cosine",
 			});
@@ -397,20 +414,20 @@ describe("CyborgDB API Contract Tests", () => {
 			expect(testIndex).toBeDefined();
 
 			await waitFor(
-				async () => (await client.listIndexes()).includes(testIndexName),
-				`${testIndexName} appears in listIndexes`,
+				async () => (await client.listCollections()).includes(testIndexName),
+				`${testIndexName} appears in listCollections`,
 			);
 
-			const indexes = await client.listIndexes();
+			const indexes = await client.listCollections();
 			expect(indexes).toContain(testIndexName);
 
-			const name = await testIndex.getIndexName();
+			const name = await testIndex.getCollectionName();
 			expect(name).toBe(testIndexName);
 		});
 	});
 
-	describe("08 - EncryptedIndex Properties", () => {
-		it("should expose index name via getIndexName()", async () => {
+	describe("08 - Collection Properties", () => {
+		it("should expose index name via getCollectionName()", async () => {
 			// Verify testIndex is still valid
 			if (!testIndex) {
 				throw new Error(
@@ -419,7 +436,7 @@ describe("CyborgDB API Contract Tests", () => {
 			}
 
 			console.log("Attempting to get index name for:", testIndexName);
-			const name = await testIndex.getIndexName();
+			const name = await testIndex.getCollectionName();
 			expect(typeof name).toBe("string");
 			expect(name).toBe(testIndexName);
 		});
@@ -431,8 +448,9 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("08a - EncryptedIndex.describe()", () => {
+	describe("08a - Collection.describe()", () => {
 		const describedKeys = [
+			"collectionName",
 			"indexName",
 			"indexType",
 			"dimension",
@@ -451,9 +469,9 @@ describe("CyborgDB API Contract Tests", () => {
 			validateExactKeys(
 				described,
 				new Set(describedKeys),
-				"EncryptedIndex.describe()",
+				"Collection.describe()",
 			);
-			expect(described.indexName).toBe(testIndexName);
+			expect(described.collectionName).toBe(testIndexName);
 			expect(typeof described.indexType).toBe("string");
 			expect(described.dimension).toBe(dimension);
 			expect(described.metric).toBe("cosine");
@@ -472,36 +490,36 @@ describe("CyborgDB API Contract Tests", () => {
 			validateExactKeys(
 				described,
 				new Set([...describedKeys, "embeddingModel"]),
-				"EncryptedIndex.describe() with embedding model",
+				"Collection.describe() with embedding model",
 			);
 			expect(described.embeddingModel).toMatch(/all-MiniLM-L6-v2/);
 			expect(described.dimension).toBe(384);
 		});
 	});
 
-	describe("09 - EncryptedIndex.isTrained()", () => {
+	describe("09 - Collection.isTrained()", () => {
 		it("should return boolean", async () => {
 			const trained = await testIndex.isTrained();
 			expect(typeof trained).toBe("boolean");
 		});
 	});
 
-	describe("10 - EncryptedIndex.isTraining()", () => {
+	describe("10 - Collection.isTraining()", () => {
 		it("should return boolean", async () => {
 			const training = await testIndex.isTraining();
 			expect(typeof training).toBe("boolean");
 		});
 	});
 
-	describe("11 - EncryptedIndex.upsert()", () => {
-		it("should upsert with items array format (vector + metadata + contents as bytes)", async () => {
+	describe("11 - Collection.upsert()", () => {
+		it("should upsert with items array format (vector + metadata + document as bytes)", async () => {
 			const items = [];
 			for (let i = 0; i < 2; i++) {
 				items.push({
 					id: String(i),
 					vector: testVectors[i],
 					metadata: testMetadata[i],
-					contents: Buffer.from(`test content ${i}`, "utf-8"),
+					document: Buffer.from(`test content ${i}`, "utf-8"),
 				});
 			}
 
@@ -511,14 +529,14 @@ describe("CyborgDB API Contract Tests", () => {
 			await waitForIds(testIndex, ["0", "1"]);
 		});
 
-		it("should upsert with items array format (contents as string, auto-embed)", async () => {
+		it("should upsert with items array format (document as string, auto-embed)", async () => {
 			// This test uses the embedding index which has an embedding model
 			const items = [];
 			for (let i = 0; i < 3; i++) {
 				items.push({
 					id: `embed_${i}`,
 					metadata: { type: "auto-embedded", index: i },
-					contents: `This is test content ${i} for auto-embedding`,
+					document: `This is test content ${i} for auto-embedding`,
 				});
 			}
 
@@ -538,7 +556,7 @@ describe("CyborgDB API Contract Tests", () => {
 					id: String(i),
 					vector: testVectors[i % testVectors.length],
 					metadata: testMetadata[i % testMetadata.length],
-					contents: Buffer.from(`test content ${i}`, "utf-8"),
+					document: Buffer.from(`test content ${i}`, "utf-8"),
 				});
 			}
 
@@ -579,16 +597,14 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("12 - EncryptedIndex.listIds()", () => {
-		it("should return object with ids array and count", async () => {
+	describe("12 - Collection.listIds()", () => {
+		it("should return object with only an ids array", async () => {
 			const result = await testIndex.listIds();
 
 			expect(result).toBeDefined();
-			validateExactKeys(result, new Set(["ids", "count"]), "listIds() result");
+			validateExactKeys(result, new Set(["ids"]), "listIds() result");
 
 			expect(Array.isArray(result.ids)).toBe(true);
-			expect(typeof result.count).toBe("number");
-			expect(result.ids.length).toBe(result.count);
 
 			result.ids.forEach((id: string) => {
 				expect(typeof id).toBe("string");
@@ -609,7 +625,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("12a - EncryptedIndex.getNumVectors()", () => {
+	describe("12a - Collection.getNumVectors()", () => {
 		it("should count the upserted vectors", async () => {
 			const count = await testIndex.getNumVectors();
 
@@ -618,7 +634,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("13 - EncryptedIndex.get()", () => {
+	describe("13 - Collection.get()", () => {
 		it("should get vectors with default include parameter", async () => {
 			const idsToGet = ["0", "5", "9"];
 			const results = await testIndex.get({ ids: idsToGet });
@@ -630,7 +646,7 @@ describe("CyborgDB API Contract Tests", () => {
 				const id = idsToGet[idx];
 				validateExactKeys(
 					result,
-					new Set(["id", "vector", "metadata", "contents"]),
+					new Set(["id", "vector", "metadata", "document", "contents"]),
 					`get() result for ID ${id} with default include`,
 				);
 
@@ -641,11 +657,13 @@ describe("CyborgDB API Contract Tests", () => {
 				const idInt = parseInt(id, 10);
 				if (idInt >= 10) {
 					expect(result.metadata).toBeNull();
-					expect(result.contents).toBeNull();
+					expect(result.document).toBeNull();
 				} else {
 					expect(typeof result.metadata).toBe("object");
-					// Contents should be decoded to string by SDK
-					expect(typeof result.contents).toBe("string");
+					// The document comes back as a string, also under its
+					// deprecated name.
+					expect(typeof result.document).toBe("string");
+					expect(result.contents).toBe(result.document);
 				}
 			});
 		});
@@ -686,7 +704,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("14 - EncryptedIndex.query()", () => {
+	describe("14 - Collection.query()", () => {
 		it("should query with single vector (flat array) and return flat results", async () => {
 			const queryVector = testVectors[0];
 			const response = await testIndex.query({
@@ -801,10 +819,10 @@ describe("CyborgDB API Contract Tests", () => {
 			}
 		});
 
-		it("should query with text contents (auto-embed)", async () => {
+		it("should query with a text document (auto-embed)", async () => {
 			// This test uses the embedding index
 			const response = await embeddingIndex.query({
-				queryContents: "test content for similarity search",
+				queryDocument: "test content for similarity search",
 				topK: 3,
 			});
 
@@ -822,7 +840,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("15 - EncryptedIndex.query() patterns", () => {
+	describe("15 - Collection.query() patterns", () => {
 		it("should query with multiple test patterns", async () => {
 			const singleVector = testVectors[4];
 			const response1 = await testIndex.query({
@@ -847,7 +865,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("16 - EncryptedIndex.queryMetadata()", () => {
+	describe("16 - Collection.queryMetadata()", () => {
 		// Contract coverage for the metadata-only read path, at parity with the
 		// Go and Python contract tests. Deep behavior — schema enforcement,
 		// ordering/paging, the BM25 text leg — lives in query_metadata.test.ts;
@@ -884,11 +902,11 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("17 - EncryptedIndex.train()", () => {
+	describe("17 - Collection.train()", () => {
 		const validTrainStatuses = ["success", "queued", "in_progress"];
 
 		const waitForTrainingToFinish = async (
-			index: EncryptedIndex,
+			index: Collection,
 			maxRetries: number = 30,
 		): Promise<boolean> => {
 			for (let attempt = 0; attempt < maxRetries; attempt++) {
@@ -940,7 +958,7 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("18 - EncryptedIndex.delete()", () => {
+	describe("18 - Collection.delete()", () => {
 		it("should delete vectors by IDs", async () => {
 			const idsToDelete = ["0", "5"];
 			const result = await testIndex.delete({ ids: idsToDelete });
@@ -967,19 +985,19 @@ describe("CyborgDB API Contract Tests", () => {
 		let binaryTestData: Uint8Array[];
 
 		beforeAll(() => {
-			// Contents are UTF-8 text over the service, so binary contents must be
+			// Documents are UTF-8 text over the service, so binary documents must be
 			// valid UTF-8 bytes; multi-byte characters make the decoding observable.
 			binaryTestData = binaryTestIds.map((id) =>
 				new TextEncoder().encode(`${id}: café 日本 😀`),
 			);
 		});
 
-		it("should upsert items with binary contents", async () => {
+		it("should upsert items with binary documents", async () => {
 			const items = binaryTestIds.map((id, i) => ({
 				id,
 				vector: testVectors[i % testVectors.length],
 				metadata: { type: "binary", index: i },
-				contents: Buffer.from(binaryTestData[i]),
+				document: Buffer.from(binaryTestData[i]),
 			}));
 
 			const result = await testIndex.upsert({ items });
@@ -988,10 +1006,10 @@ describe("CyborgDB API Contract Tests", () => {
 			await waitForIds(testIndex, binaryTestIds);
 		});
 
-		it("should retrieve binary contents via get()", async () => {
+		it("should retrieve binary documents via get()", async () => {
 			const results = await testIndex.get({
 				ids: binaryTestIds,
-				include: ["contents", "metadata", "vector"],
+				include: ["document", "metadata", "vector"],
 			});
 
 			expect(Array.isArray(results)).toBe(true);
@@ -1002,7 +1020,7 @@ describe("CyborgDB API Contract Tests", () => {
 				expect(result.metadata).toEqual({ type: "binary", index: idx });
 
 				// Bytes come back as their UTF-8 text, not base64.
-				expect(result.contents).toBe(
+				expect(result.document).toBe(
 					new TextDecoder().decode(binaryTestData[idx]),
 				);
 			});
@@ -1044,61 +1062,61 @@ describe("CyborgDB API Contract Tests", () => {
 		});
 	});
 
-	describe("20 - Client.loadIndex()", () => {
+	describe("20 - Client.loadCollection()", () => {
 		it("should load existing index", async () => {
-			const loaded = await client.loadIndex({
-				indexName: testIndexName,
-				indexKey: testIndexKey,
+			const loaded = await client.loadCollection({
+				collectionName: testIndexName,
+				encryptionKey: testIndexKey,
 			});
 
 			expect(loaded).toBeDefined();
-			expect(await loaded.getIndexName()).toBe(testIndexName);
+			expect(await loaded.getCollectionName()).toBe(testIndexName);
 		});
 
 		it("should fail with wrong encryption key", async () => {
 			const wrongKey = Client.generateKey();
 
 			await expect(
-				client.loadIndex({
-					indexName: testIndexName,
-					indexKey: wrongKey,
+				client.loadCollection({
+					collectionName: testIndexName,
+					encryptionKey: wrongKey,
 				}),
 			).rejects.toThrow();
 		});
 
 		it("should fail with non-existent index", async () => {
 			await expect(
-				client.loadIndex({
-					indexName: "non-existent-index",
-					indexKey: Client.generateKey(),
+				client.loadCollection({
+					collectionName: "non-existent-index",
+					encryptionKey: Client.generateKey(),
 				}),
 			).rejects.toThrow();
 		});
 
 		it("should reject unexpected parameters", async () => {
 			const invalidParams = {
-				indexName: testIndexName,
-				indexKey: testIndexKey,
+				collectionName: testIndexName,
+				encryptionKey: testIndexKey,
 				unexpectedParam: "should fail",
 			};
 
-			const result = await client.loadIndex(invalidParams as any);
+			const result = await client.loadCollection(invalidParams as any);
 			expect(result).toBeDefined();
 		});
 	});
 
-	describe("21 - EncryptedIndex.deleteIndex()", () => {
+	describe("21 - Collection.deleteCollection()", () => {
 		it("should delete the index", async () => {
-			const result = await testIndex.deleteIndex();
+			const result = await testIndex.deleteCollection();
 			expect(result).toBeDefined();
 			expect(result.status).toBe("success");
 
 			await waitFor(
-				async () => !(await client.listIndexes()).includes(testIndexName),
-				`${testIndexName} disappears from listIndexes`,
+				async () => !(await client.listCollections()).includes(testIndexName),
+				`${testIndexName} disappears from listCollections`,
 			);
 
-			const indexes = await client.listIndexes();
+			const indexes = await client.listCollections();
 			expect(indexes).not.toContain(testIndexName);
 		});
 	});
@@ -1119,64 +1137,78 @@ describe("SDK Construction (offline)", () => {
 	// path (matches go's json.Marshal / py's to_dict checks).
 	const wire = (obj: unknown) => JSON.parse(JSON.stringify(obj));
 
-	it("createIndex requires indexKey or kmsName", async () => {
+	it("createCollection requires encryptionKey or kmsName", async () => {
 		await expect(
-			offlineClient.createIndex({ indexName: "x" }),
+			offlineClient.createCollection({ collectionName: "x" }),
 		).rejects.toThrow();
 	});
 
-	it("createIndex rejects a wrong-length key", async () => {
+	it("createCollection rejects a wrong-length key", async () => {
 		await expect(
-			offlineClient.createIndex({
-				indexName: "x",
-				indexKey: new Uint8Array(16),
+			offlineClient.createCollection({
+				collectionName: "x",
+				encryptionKey: new Uint8Array(16),
 			}),
 		).rejects.toThrow();
 	});
 
-	it("loadIndex rejects a wrong-length key", async () => {
+	it("loadCollection rejects a wrong-length key", async () => {
 		await expect(
-			offlineClient.loadIndex({ indexName: "x", indexKey: new Uint8Array(16) }),
+			offlineClient.loadCollection({
+				collectionName: "x",
+				encryptionKey: new Uint8Array(16),
+			}),
 		).rejects.toThrow();
 	});
 
-	it("CreateIndexRequest with kmsName omits index_key on the wire", () => {
+	it("CreateCollectionRequest with kmsName omits encryption_key on the wire", () => {
 		const payload = wire(
-			CreateIndexRequestToJSON({ indexName: "x", kmsName: "vendor-slot" }),
+			CreateCollectionRequestToJSON({
+				collectionName: "x",
+				kmsName: "vendor-slot",
+			}),
 		);
-		expect(payload.index_name).toBe("x");
+		expect(payload.collection_name).toBe("x");
 		expect(payload.kms_name).toBe("vendor-slot");
-		expect("index_key" in payload).toBe(false);
+		expect("encryption_key" in payload).toBe(false);
 	});
 
-	it("IndexOperationRequest keyless omits index_key on the wire", () => {
-		const payload = wire(IndexOperationRequestToJSON({ indexName: "x" }));
-		expect(payload.index_name).toBe("x");
-		expect("index_key" in payload).toBe(false);
+	it("CollectionOperationRequest keyless omits encryption_key on the wire", () => {
+		const payload = wire(
+			CollectionOperationRequestToJSON({ collectionName: "x" }),
+		);
+		expect(payload.collection_name).toBe("x");
+		expect("encryption_key" in payload).toBe(false);
 	});
 
-	it("all data-plane requests serialize without an index_key", () => {
+	it("all data-plane requests serialize without an encryption_key", () => {
 		const cases: Array<[string, unknown]> = [
 			[
 				"QueryRequest",
-				QueryRequestToJSON({ indexName: "x", queryVectors: [0] } as never),
+				QueryRequestToJSON({ collectionName: "x", queryVectors: [0] } as never),
 			],
 			[
 				"UpsertRequest",
-				UpsertRequestToJSON({ indexName: "x", items: [] } as never),
+				UpsertRequestToJSON({ collectionName: "x", items: [] } as never),
 			],
-			["GetRequest", GetRequestToJSON({ indexName: "x", ids: ["a"] } as never)],
+			[
+				"GetRequest",
+				GetRequestToJSON({ collectionName: "x", ids: ["a"] } as never),
+			],
 			[
 				"DeleteRequest",
-				DeleteRequestToJSON({ indexName: "x", ids: ["a"] } as never),
+				DeleteRequestToJSON({ collectionName: "x", ids: ["a"] } as never),
 			],
-			["TrainRequest", TrainRequestToJSON({ indexName: "x" } as never)],
-			["ListIDsRequest", ListIDsRequestToJSON({ indexName: "x" } as never)],
+			["TrainRequest", TrainRequestToJSON({ collectionName: "x" } as never)],
+			[
+				"ListIDsRequest",
+				ListIDsRequestToJSON({ collectionName: "x" } as never),
+			],
 		];
 		for (const [, json] of cases) {
 			const payload = wire(json);
-			// index_key must be absent or null on the wire (the KMS "no key" path).
-			expect(payload.index_key == null).toBe(true);
+			// encryption_key must be absent or null on the wire (the KMS "no key" path).
+			expect(payload.encryption_key == null).toBe(true);
 		}
 	});
 
@@ -1184,10 +1216,10 @@ describe("SDK Construction (offline)", () => {
 	// hybrid/text query legs). Locks the SDK's forwarding to the openapi
 	// contract without needing a full_text-capable service — mirrors py's
 	// test_api_contract additions for text_fields / bm25_* / the query legs.
-	it("createIndex forwards the BM25 config to the wire", () => {
+	it("createCollection forwards the BM25 config to the wire", () => {
 		const payload = wire(
-			CreateIndexRequestToJSON({
-				indexName: "x",
+			CreateCollectionRequestToJSON({
+				collectionName: "x",
 				textFields: ["body"],
 				bm25K1: 1.5,
 				bm25B: 0.7,
@@ -1201,7 +1233,7 @@ describe("SDK Construction (offline)", () => {
 	it("query forwards the hybrid text-leg knobs to the wire", () => {
 		const payload = wire(
 			QueryRequestToJSON({
-				indexName: "x",
+				collectionName: "x",
 				queryVectors: [[0]],
 				text: "quantum",
 				textFields: ["body"],
@@ -1224,7 +1256,7 @@ describe("SDK Construction (offline)", () => {
 	it("queryMetadata forwards the BM25 text-leg knobs to the wire", () => {
 		const payload = wire(
 			QueryMetadataRequestToJSON({
-				indexName: "x",
+				collectionName: "x",
 				text: "quantum",
 				textFields: ["body"],
 				textFieldWeights: [1],
@@ -1244,7 +1276,7 @@ describe("SDK Construction (offline)", () => {
 	it("queryMetadata forwards the filter and ordering knobs to the wire", () => {
 		const payload = wire(
 			QueryMetadataRequestToJSON({
-				indexName: "x",
+				collectionName: "x",
 				filters: { category: "cat_0" },
 				topK: 5,
 				orderBy: "rank",

@@ -25,75 +25,75 @@ import {
 } from './MetadataFieldPolicy';
 
 /**
- * Response model for retrieving information about an index.
+ * Response model for retrieving information about a collection.
  * @export
- * @interface IndexInfo
+ * @interface CollectionInfo
  */
-export interface IndexInfo {
+export interface CollectionInfo {
     /**
-     * The name of the index.
+     * The name of the collection.
      * @type {string}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
-    indexName: string;
+    collectionName: string;
     /**
-     * Indicates whether the index has been trained.
+     * Indicates whether the collection's index has been trained.
      * @type {boolean}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     isTrained: boolean;
     /**
      * Index structure, e.g. `disk_ivf`.
      * @type {string}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     indexType: string;
     /**
-     * Where the index is in its training lifecycle, as the engine reports it. `training` means a train is running now; an index waiting in the service's training queue still reports its current state. `is_trained` is this field being `trained`.
-     * @type {IndexInfoTrainingStateEnum}
-     * @memberof IndexInfo
+     * Where the collection's index is in its training lifecycle, as the engine reports it. `training` means a train is running now; a collection waiting in the service's training queue still reports its current state. `is_trained` is this field being `trained`.
+     * @type {CollectionInfoTrainingStateEnum}
+     * @memberof CollectionInfo
      */
-    trainingState: IndexInfoTrainingStateEnum;
+    trainingState: CollectionInfoTrainingStateEnum;
     /**
-     * Registry name of the model the index was created with, which fixed its dimension; null when it has none.
+     * Registry name of the model the collection was created with, which fixed its dimension; null when it has none.
      * @type {string}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     embeddingModel?: string | null;
     /**
      * On-disk rerank-vector format, chosen at create and immutable. `float32` when create did not set one.
-     * @type {IndexInfoStoragePrecisionEnum}
-     * @memberof IndexInfo
+     * @type {CollectionInfoStoragePrecisionEnum}
+     * @memberof CollectionInfo
      */
-    storagePrecision: IndexInfoStoragePrecisionEnum;
+    storagePrecision: CollectionInfoStoragePrecisionEnum;
     /**
-     * Dimensionality of the vectors. `0` before the first upsert when create_index was called without an explicit dimension (auto-detect).
+     * Dimensionality of the vectors. `0` before the first upsert when the collection was created without an explicit dimension (auto-detect).
      * @type {number}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     dimension: number;
     /**
-     * Distance metric (`euclidean`, `cosine`, or `squared_euclidean`).
-     * @type {string}
-     * @memberof IndexInfo
+     * Distance metric.
+     * @type {CollectionInfoMetricEnum}
+     * @memberof CollectionInfo
      */
-    metric: string;
+    metric: CollectionInfoMetricEnum;
     /**
      * Number of inverted lists in the IVF index. `1` for untrained indexes.
      * @type {number}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     nLists: number;
     /**
-     * Per-field metadata indexing overrides recorded at create time. Empty when the index uses the default index-everything posture.
+     * Per-field metadata indexing overrides recorded at create time. Empty when the collection uses the default index-everything posture.
      * @type {{ [key: string]: MetadataFieldPolicy; }}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     metadataSchema?: { [key: string]: MetadataFieldPolicy; };
     /**
-     * BM25 scoring config when the index has at least one full_text field; `None` otherwise.
+     * BM25 scoring config when the collection has at least one full_text field; `None` otherwise.
      * @type {BM25Config}
-     * @memberof IndexInfo
+     * @memberof CollectionInfo
      */
     bm25: BM25Config | null;
 }
@@ -102,17 +102,17 @@ export interface IndexInfo {
 /**
  * @export
  */
-export const IndexInfoTrainingStateEnum = {
+export const CollectionInfoTrainingStateEnum = {
     Untrained: 'untrained',
     Training: 'training',
     Trained: 'trained'
 } as const;
-export type IndexInfoTrainingStateEnum = typeof IndexInfoTrainingStateEnum[keyof typeof IndexInfoTrainingStateEnum];
+export type CollectionInfoTrainingStateEnum = typeof CollectionInfoTrainingStateEnum[keyof typeof CollectionInfoTrainingStateEnum];
 
 /**
  * @export
  */
-export const IndexInfoStoragePrecisionEnum = {
+export const CollectionInfoStoragePrecisionEnum = {
     Float32: 'float32',
     Float16: 'float16',
     Tq12: 'tq12',
@@ -120,14 +120,24 @@ export const IndexInfoStoragePrecisionEnum = {
     Tq6: 'tq6',
     Tq4: 'tq4'
 } as const;
-export type IndexInfoStoragePrecisionEnum = typeof IndexInfoStoragePrecisionEnum[keyof typeof IndexInfoStoragePrecisionEnum];
+export type CollectionInfoStoragePrecisionEnum = typeof CollectionInfoStoragePrecisionEnum[keyof typeof CollectionInfoStoragePrecisionEnum];
+
+/**
+ * @export
+ */
+export const CollectionInfoMetricEnum = {
+    Euclidean: 'euclidean',
+    Cosine: 'cosine',
+    SquaredEuclidean: 'squared_euclidean'
+} as const;
+export type CollectionInfoMetricEnum = typeof CollectionInfoMetricEnum[keyof typeof CollectionInfoMetricEnum];
 
 
 /**
- * Check if a given object implements the IndexInfo interface.
+ * Check if a given object implements the CollectionInfo interface.
  */
-export function instanceOfIndexInfo(value: object): value is IndexInfo {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
+export function instanceOfCollectionInfo(value: object): value is CollectionInfo {
+    if (!('collectionName' in value) || value['collectionName'] === undefined) return false;
     if (!('isTrained' in value) || value['isTrained'] === undefined) return false;
     if (!('indexType' in value) || value['indexType'] === undefined) return false;
     if (!('trainingState' in value) || value['trainingState'] === undefined) return false;
@@ -139,17 +149,17 @@ export function instanceOfIndexInfo(value: object): value is IndexInfo {
     return true;
 }
 
-export function IndexInfoFromJSON(json: any): IndexInfo {
-    return IndexInfoFromJSONTyped(json, false);
+export function CollectionInfoFromJSON(json: any): CollectionInfo {
+    return CollectionInfoFromJSONTyped(json, false);
 }
 
-export function IndexInfoFromJSONTyped(json: any, ignoreDiscriminator: boolean): IndexInfo {
+export function CollectionInfoFromJSONTyped(json: any, ignoreDiscriminator: boolean): CollectionInfo {
     if (json == null) {
         return json;
     }
     return {
         
-        'indexName': json['index_name'],
+        'collectionName': json['collection_name'],
         'isTrained': json['is_trained'],
         'indexType': json['index_type'],
         'trainingState': json['training_state'],
@@ -163,18 +173,18 @@ export function IndexInfoFromJSONTyped(json: any, ignoreDiscriminator: boolean):
     };
 }
 
-export function IndexInfoToJSON(json: any): IndexInfo {
-    return IndexInfoToJSONTyped(json, false);
+export function CollectionInfoToJSON(json: any): CollectionInfo {
+    return CollectionInfoToJSONTyped(json, false);
 }
 
-export function IndexInfoToJSONTyped(value?: IndexInfo | null, ignoreDiscriminator: boolean = false): any {
+export function CollectionInfoToJSONTyped(value?: CollectionInfo | null, ignoreDiscriminator: boolean = false): any {
     if (value == null) {
         return value;
     }
 
     return {
         
-        'index_name': value['indexName'],
+        'collection_name': value['collectionName'],
         'is_trained': value['isTrained'],
         'index_type': value['indexType'],
         'training_state': value['trainingState'],

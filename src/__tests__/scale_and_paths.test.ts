@@ -9,7 +9,7 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
-import { Client, CyborgDBValidationError, type EncryptedIndex } from "../index";
+import { Client, type Collection, CyborgDBValidationError } from "../index";
 import { flattenResults, waitForIds } from "./test-helpers";
 
 dotenv.config({ path: ".env.local" });
@@ -80,8 +80,8 @@ describe("binary/JSON path parity", () => {
 	// same data with no differential test between them is where silent
 	// divergence lives.
 	let client: Client;
-	let jsonIndex: EncryptedIndex;
-	let binaryIndex: EncryptedIndex;
+	let jsonIndex: Collection;
+	let binaryIndex: Collection;
 
 	const vectors = randomVectors(200);
 	const ids = Array.from(
@@ -91,9 +91,9 @@ describe("binary/JSON path parity", () => {
 
 	beforeAll(async () => {
 		client = newClient();
-		jsonIndex = await client.createIndex({
-			indexName: newIndexName("parity_json"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		jsonIndex = await client.createCollection({
+			collectionName: newIndexName("parity_json"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -105,9 +105,9 @@ describe("binary/JSON path parity", () => {
 			})),
 		});
 
-		binaryIndex = await client.createIndex({
-			indexName: newIndexName("parity_bin"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		binaryIndex = await client.createCollection({
+			collectionName: newIndexName("parity_bin"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -127,7 +127,7 @@ describe("binary/JSON path parity", () => {
 	afterAll(async () => {
 		for (const index of [jsonIndex, binaryIndex]) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}
@@ -227,29 +227,29 @@ describe("binary/JSON path parity", () => {
 describe("include projection", () => {
 	// What `include` accepts and what it silently discards. Only the
 	// unknown-value case is asserted as a bug: whether query() should return
-	// vector/contents the way get() does is an open question rather than a
+	// vector/document the way get() does is an open question rather than a
 	// settled contract — see cyborgdb-core#2404.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 	const vector = randomVectors(1)[0];
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("include"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("include"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
 		await index.upsert({
-			items: [{ id: "only", vector, metadata: { n: 1 }, contents: "hello" }],
+			items: [{ id: "only", vector, metadata: { n: 1 }, document: "hello" }],
 		});
 		await waitForIds(index, ["only"]);
 	});
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -278,13 +278,13 @@ describe("include projection", () => {
 		expect(withMetadata[0].metadata).toEqual({ n: 1 });
 	});
 
-	it("honours vector and contents on get", async () => {
+	it("honours vector and document on get", async () => {
 		// Valid on get() but rejected by query() (cyborgdb-core#2404).
 		const row = (
-			await index.get({ ids: ["only"], include: ["vector", "contents"] })
+			await index.get({ ids: ["only"], include: ["vector", "document"] })
 		)[0];
 		expect(row).toHaveProperty("vector");
-		expect(row.contents).toBe("hello");
+		expect(row.document).toBe("hello");
 	});
 
 	// A typo such as "metdata" must fail loudly rather than silently cost the
@@ -312,13 +312,13 @@ describe("large batch", () => {
 	// still exact. That makes the assertions below verifiable against
 	// brute-force ground truth.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("scale"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("scale"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -334,7 +334,7 @@ describe("large batch", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -388,13 +388,13 @@ describe("large batch", () => {
 describe("training boundaries", () => {
 	// train() at and below the documented minimum.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeEach(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("trainmin"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("trainmin"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -402,7 +402,7 @@ describe("training boundaries", () => {
 
 	afterEach(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -472,7 +472,7 @@ describe("storage precision accuracy", () => {
 	const PRECISIONS = ["float32", "float16", "tq8"] as const;
 
 	let client: Client;
-	const indexes: Record<string, EncryptedIndex> = {};
+	const indexes: Record<string, Collection> = {};
 	const vectors = randomVectors(N);
 	const ids = Array.from(
 		{ length: N },
@@ -484,9 +484,9 @@ describe("storage precision accuracy", () => {
 	beforeAll(async () => {
 		client = newClient();
 		for (const precision of PRECISIONS) {
-			const index = await client.createIndex({
-				indexName: newIndexName(`prec_${precision}`),
-				indexKey: new Uint8Array(randomBytes(32)),
+			const index = await client.createCollection({
+				collectionName: newIndexName(`prec_${precision}`),
+				encryptionKey: new Uint8Array(randomBytes(32)),
 				dimension: DIM,
 				metric: "euclidean",
 				storagePrecision: precision,
@@ -504,7 +504,7 @@ describe("storage precision accuracy", () => {
 	afterAll(async () => {
 		for (const index of Object.values(indexes)) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}

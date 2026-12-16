@@ -1,4 +1,3 @@
-import type { DefaultApi } from "./apis/DefaultApi";
 import {
 	decodeUtf8Strict,
 	hasLoneSurrogate,
@@ -8,6 +7,7 @@ import {
 	viewBytes,
 } from "./bytes";
 import { coerceDatetimes } from "./datetimes";
+import { renamed, warnDeprecated } from "./deprecation";
 import {
 	CyborgDBValidationError,
 	extractErrorDetail,
@@ -19,14 +19,14 @@ import type {
 	BinaryUpsertRequest,
 	BinaryVectorBatch,
 	BM25Config,
+	CollectionInfo,
+	CollectionOperationRequest,
 	CreateUserRequest,
 	DeleteRequest,
 	GetRequest,
+	GetRequestIncludeEnum,
 	GetResponse,
-	IndexInfo,
-	IndexOperationRequest,
 	ListIDsRequest,
-	ListIDsResponse,
 	MetadataFieldPolicy,
 	MetadataResult,
 	QueryMetadataRequest,
@@ -36,12 +36,13 @@ import type {
 	UpsertRequest,
 	VectorItem as WireVectorItem,
 } from "./models";
+import type { ServiceApis } from "./serviceApis";
 import type {
 	BM25Description,
+	CollectionDescription,
 	DeleteResponse,
 	FilterExpression,
 	GetResultItem,
-	IndexDescription,
 	QueryResponse,
 	TrainResponse,
 	UpsertResponse,
@@ -49,7 +50,9 @@ import type {
 } from "./types";
 
 const QUERY_INCLUDE = ["distance", "metadata"] as const;
-const GET_INCLUDE = ["vector", "contents", "metadata"] as const;
+const GET_INCLUDE = ["vector", "document", "metadata"] as const;
+// Accepted by get() besides GET_INCLUDE: the deprecated name for "document".
+const GET_INCLUDE_DEPRECATED = ["contents"] as const;
 type QueryIncludeField = (typeof QUERY_INCLUDE)[number];
 
 /**
@@ -63,6 +66,7 @@ function checkInclude<F extends string>(
 	allowed: readonly F[],
 	method: string,
 	hint = "",
+	deprecated: readonly F[] = [],
 ): F[] {
 	if (!Array.isArray(include)) {
 		const message =
@@ -72,7 +76,7 @@ function checkInclude<F extends string>(
 		throw new CyborgDBValidationError(message, { detail: message });
 	}
 	for (const field of include) {
-		if (!allowed.includes(field)) {
+		if (!allowed.includes(field) && !deprecated.includes(field)) {
 			const valid = allowed.map((f) => `'${f}'`).join(", ");
 			const message = `'${String(field)}' is not a valid include field for ${method}(). Valid values: ${valid}.${hint}`;
 			throw new CyborgDBValidationError(message, { detail: message });
@@ -99,7 +103,7 @@ const checkQueryInclude = (
 				include,
 				QUERY_INCLUDE,
 				"query",
-				' To retrieve contents, call index.get({ ids, include: ["contents"] }) after querying.',
+				' To retrieve documents, call collection.get({ ids, include: ["document"] }) after querying.',
 			);
 
 // Defaults follow the index-everything posture: `filterable` is opt-out,
@@ -124,35 +128,111 @@ const toBM25 = (
 			};
 
 /**
- * Contents are UTF-8 text over the service, so bytes are sent as their text
+ * Documents are UTF-8 text over the service, so bytes are sent as their text
  * (base64 would be stored and returned as-is) and anything without a UTF-8
  * form is rejected before the request is made.
  */
-function contentsToText(contents: unknown, index: number, id: string): string {
+function documentToText(document: unknown, index: number, id: string): string {
 	try {
-		if (typeof contents === "string") {
-			if (hasLoneSurrogate(contents)) {
-				throw new TypeError("contents must be valid UTF-8");
+		if (typeof document === "string") {
+			if (hasLoneSurrogate(document)) {
+				throw new TypeError("document must be valid UTF-8");
 			}
-			return contents;
+			return document;
 		}
-		return decodeUtf8Strict(toBytes(contents));
+		return decodeUtf8Strict(toBytes(document));
 	} catch (error) {
 		throw new CyborgDBValidationError(
-			`Invalid contents at index ${index} (id: "${id}"): ${error instanceof Error ? error.message : "Unknown error"}`,
+			`Invalid document at index ${index} (id: "${id}"): ${error instanceof Error ? error.message : "Unknown error"}`,
 			{ cause: error },
 		);
 	}
 }
 
-export class EncryptedIndex {
-	private indexName: string = "";
+/**
+ * Whether two document values hold the same text: equal strings, or equal
+ * bytes once a string is encoded as UTF-8.
+ */
+function sameText(
+	a: VectorItem["document"],
+	b: VectorItem["document"],
+): boolean {
+	if (a === b) {
+		return true;
+	}
+	if (a == null || b == null) {
+		return false;
+	}
+	try {
+		const bytesOf = (v: NonNullable<VectorItem["document"]>) =>
+			typeof v === "string" ? new TextEncoder().encode(v) : toBytes(v);
+		const x = bytesOf(a);
+		const y = bytesOf(b);
+		return x.length === y.length && x.every((byte, i) => byte === y[i]);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * An item's text, from `document` or its deprecated key `contents`. Both with
+ * the same text is accepted, so an item read back by `get()` (which carries
+ * both) can be upserted as is; both with different text is a
+ * `CyborgDBValidationError`.
+ */
+function itemDocument(item: VectorItem): VectorItem["document"] {
+	if (item.contents !== undefined) {
+		if (item.document !== undefined) {
+			if (sameText(item.document, item.contents)) {
+				return item.document;
+			}
+			throw new CyborgDBValidationError(
+				"an item has both 'document' and its deprecated name 'contents', with different text; use only 'document'",
+			);
+		}
+		warnDeprecated("the item key 'contents'", "'document'");
+		return item.contents;
+	}
+	return item.document;
+}
+
+/**
+ * `get()`'s include as the request sends it: the deprecated `"contents"`
+ * (which warns) becomes `"document"`, without duplicates.
+ */
+function getIncludeToSend(include: unknown): GetRequestIncludeEnum[] {
+	const fields = checkInclude<string>(
+		include,
+		GET_INCLUDE,
+		"get",
+		"",
+		GET_INCLUDE_DEPRECATED,
+	);
+	if (fields.includes("contents")) {
+		warnDeprecated('include value "contents"', '"document"');
+	}
+	const sent: GetRequestIncludeEnum[] = [];
+	for (const field of fields) {
+		const wire = (
+			field === "contents" ? "document" : field
+		) as GetRequestIncludeEnum;
+		if (!sent.includes(wire)) sent.push(wire);
+	}
+	return sent;
+}
+
+/**
+ * A handle on one encrypted collection, from `CyborgDB.createCollection` or
+ * `CyborgDB.loadCollection`.
+ */
+export class Collection {
+	private collectionName: string = "";
 	// Hex-encoded key, computed once in the constructor since the key never
-	// changes (mirrors py's `_index_key_hex` / go's stored `indexKey *string`).
-	// undefined when this index is fully KMS-managed (the server resolves the
-	// KEK from its own KMSBlob snapshot).
-	private readonly indexKeyHex?: string;
-	private api: DefaultApi;
+	// changes (mirrors py's `_encryption_key_hex` / go's stored key).
+	// undefined when this collection is KMS-backed (the service resolves the
+	// key itself).
+	private readonly encryptionKeyHex?: string;
+	private api: ServiceApis;
 
 	// Lazy-cached describe-derived metadata. `dimension` and `metric`
 	// are immutable once set, so the first describe that returns them
@@ -162,54 +242,60 @@ export class EncryptedIndex {
 	private dimensionCached?: number;
 	private metricCached?: string;
 
-	// Spread into a request body to conditionally include indexKey.
-	private withKey<T extends object>(body: T): T & { indexKey?: string } {
-		return this.indexKeyHex !== undefined
-			? { ...body, indexKey: this.indexKeyHex }
-			: body;
+	// Spread into a request body to conditionally include the key, with the
+	// collection's name.
+	private withKey<T extends object>(
+		body: T,
+	): T & { collectionName: string; encryptionKey?: string } {
+		const named = { ...body, collectionName: this.collectionName };
+		return this.encryptionKeyHex !== undefined
+			? { ...named, encryptionKey: this.encryptionKeyHex }
+			: named;
 	}
 
+	/**
+	 * Use `CyborgDB.createCollection` or `CyborgDB.loadCollection` rather than
+	 * constructing one directly.
+	 */
 	constructor(
-		indexName: string,
-		indexKey: Uint8Array | undefined,
-		api: DefaultApi,
+		collectionName: string,
+		encryptionKey: Uint8Array | undefined,
+		api: ServiceApis,
 	) {
-		this.indexName = indexName;
-		this.indexKeyHex = indexKey ? toHex(indexKey) : undefined;
+		this.collectionName = collectionName;
+		this.encryptionKeyHex = encryptionKey ? toHex(encryptionKey) : undefined;
 		this.api = api;
 	}
 
-	private async describeIndex(indexName: string): Promise<IndexInfo> {
+	private async describeCollection(): Promise<CollectionInfo> {
 		try {
-			// Omit indexKey for fully-KMS-managed indexes (server resolves the KEK).
-			const request: IndexOperationRequest = this.withKey({
-				indexName: indexName,
+			// No key for a KMS-backed collection (the service resolves it).
+			const request: CollectionOperationRequest = this.withKey({});
+			return await this.api.collections.describeCollection({
+				collectionOperationRequest: request,
 			});
-
-			// Get the full response object
-			const apiResponse = await this.api.describeIndex({
-				indexOperationRequest: request,
-			});
-
-			// Extract the body which contains the IndexInfo
-			return apiResponse;
 		} catch (error: unknown) {
-			handleApiError(error);
+			handleApiError(error, { collectionName: this.collectionName });
 		}
 	}
+	/** The collection's name. Known at construction — no API call (matches py/go). */
+	public async getCollectionName(): Promise<string> {
+		return this.collectionName;
+	}
+	/** @deprecated Use {@link getCollectionName}. */
 	public async getIndexName(): Promise<string> {
-		// Known at construction — no API call (matches py/go).
-		return this.indexName;
+		warnDeprecated("getIndexName()", "getCollectionName()");
+		return this.collectionName;
 	}
 	public async isTrained(): Promise<boolean> {
 		// Not cached — training status changes server-side (matches py/go).
-		const response = await this.describeIndex(this.indexName);
+		const response = await this.describeCollection();
 		return response.isTrained;
 	}
 	public async isTraining(): Promise<boolean> {
 		try {
-			const response = await this.api.getTrainingStatus();
-			return (response.trainingIndexes ?? []).includes(this.indexName);
+			const response = await this.api.collections.getTrainingStatus();
+			return (response.trainingCollections ?? []).includes(this.collectionName);
 		} catch (error: unknown) {
 			handleApiError(error);
 		}
@@ -218,7 +304,7 @@ export class EncryptedIndex {
 		dimension: number;
 		metric: string;
 	}> {
-		const response = await this.describeIndex(this.indexName);
+		const response = await this.describeCollection();
 		// 0 means the dimension is not set yet (index created without one,
 		// no upsert so far); caching it would hide the value the first
 		// upsert fixes.
@@ -240,21 +326,23 @@ export class EncryptedIndex {
 	}
 	public async getNLists(): Promise<number> {
 		// Fetched fresh on every read — training mutates this server-side.
-		const response = await this.describeIndex(this.indexName);
+		const response = await this.describeCollection();
 		return response.nLists;
 	}
 	/**
-	 * The index's configuration and state, from one describe call.
+	 * The collection's configuration and state, from one describe call.
 	 *
-	 * `embeddingModel` is present only when the index has one. There is no
-	 * `isTrained`; use `trainingState`, or {@link isTrained}.
+	 * `embeddingModel` is present only when the collection has one. There is
+	 * no `isTrained`; use `trainingState`, or {@link isTrained}. `indexName`
+	 * repeats `collectionName` under its deprecated name.
 	 *
-	 * @returns Promise with the index description
+	 * @returns Promise with the collection description
 	 */
-	public async describe(): Promise<IndexDescription> {
-		const response = await this.describeIndex(this.indexName);
+	public async describe(): Promise<CollectionDescription> {
+		const response = await this.describeCollection();
 		return {
-			indexName: response.indexName,
+			collectionName: response.collectionName,
+			indexName: response.collectionName,
 			indexType: response.indexType,
 			dimension: response.dimension,
 			metric: response.metric,
@@ -277,13 +365,13 @@ export class EncryptedIndex {
 		};
 	}
 	/**
-	 * Number of vectors stored in the index.
+	 * Number of vectors stored in the collection.
 	 * @returns Promise with the vector count
 	 */
 	public async getNumVectors(): Promise<number> {
 		try {
-			const response = await this.api.numVectors({
-				indexOperationRequest: this.withKey({ indexName: this.indexName }),
+			const response = await this.api.vectors.numVectors({
+				collectionOperationRequest: this.withKey({}),
 			});
 			return response.result;
 		} catch (error: unknown) {
@@ -291,19 +379,17 @@ export class EncryptedIndex {
 		}
 	}
 	/**
-	 * Delete an index
+	 * Delete the collection
 	 * @returns Promise with the result of the operation
 	 */
-	async deleteIndex() {
+	async deleteCollection() {
 		try {
-			const request: IndexOperationRequest = this.withKey({
-				indexName: this.indexName,
-			});
+			const request: CollectionOperationRequest = this.withKey({});
 
-			// Call the getIndexInfo API first
+			// Describe it first, so deleting a missing collection succeeds.
 			try {
-				await this.api.describeIndex({
-					indexOperationRequest: request,
+				await this.api.collections.describeCollection({
+					collectionOperationRequest: request,
 				});
 			} catch (infoError: unknown) {
 				// Check if the error is specifically about the index not existing
@@ -311,47 +397,54 @@ export class EncryptedIndex {
 				if (errorDetail?.includes("not exist")) {
 					return {
 						status: "success",
-						message: `Index '${this.indexName}' was already deleted`,
+						message: `Collection '${this.collectionName}' was already deleted`,
 					};
 				}
 				// If it's another type of error, rethrow it
 				throw infoError;
 			}
 
-			const response = await this.api.deleteIndex({
-				indexOperationRequest: request,
+			const response = await this.api.collections.deleteCollection({
+				collectionOperationRequest: request,
 			});
 
 			return response;
 		} catch (error: unknown) {
-			handleApiError(error);
+			handleApiError(error, { collectionName: this.collectionName });
 		}
+	}
+
+	/** @deprecated Use {@link deleteCollection}. */
+	async deleteIndex() {
+		warnDeprecated("deleteIndex()", "deleteCollection()");
+		return this.deleteCollection();
 	}
 
 	/**
 	 * Retrieve vectors by their IDs
 	 * @param ids IDs of vectors to retrieve
-	 * @param include Fields to return: any of `"vector"`, `"contents"`,
-	 *   `"metadata"` (`id` is always returned). Defaults to all three. Any other
-	 *   value throws a `CyborgDBValidationError` before the request is sent.
-	 * @returns Promise with the retrieved vectors
+	 * @param include Fields to return: any of `"vector"`, `"document"`,
+	 *   `"metadata"` (`id` is always returned). Defaults to all three.
+	 *   `"contents"` is the deprecated name for `"document"`. Any other value
+	 *   throws a `CyborgDBValidationError` before the request is sent.
+	 * @returns Promise with the retrieved vectors. Each item with a `document`
+	 *   also carries it as `contents`, its deprecated name.
 	 */
 	async get({
 		ids,
-		include = ["vector", "contents", "metadata"],
+		include = ["vector", "document", "metadata"],
 	}: {
 		ids: string[];
 		include?: string[];
 	}): Promise<GetResultItem[]> {
-		const includeFields = checkInclude(include, GET_INCLUDE, "get");
+		const includeFields = getIncludeToSend(include);
 		try {
 			const getRequest: GetRequest = this.withKey({
-				indexName: this.indexName,
 				ids: ids,
 				include: includeFields,
 			});
 
-			const response = await this.api.getVectors({
+			const response = await this.api.vectors.getVectors({
 				getRequest,
 			});
 
@@ -364,10 +457,11 @@ export class EncryptedIndex {
 				const result: GetResultItem = { id: item.id };
 
 				if (item.vector) result.vector = item.vector;
-				if (item.contents != null) {
-					// Return contents exactly as the service stored them (always a
-					// string), matching the Python SDK's get().
-					result.contents = item.contents;
+				if (item.document != null) {
+					// Return the document exactly as the service stored it (always
+					// a string), matching the Python SDK's get().
+					result.document = item.document;
+					result.contents = item.document;
 				}
 				if (item.metadata) result.metadata = item.metadata;
 				return result;
@@ -378,7 +472,7 @@ export class EncryptedIndex {
 	}
 
 	/**
-	 * Train the index for efficient querying
+	 * Train the collection for efficient querying
 	 * @param batchSize Size of batches for training
 	 * @param maxIters Maximum number of iterations
 	 * @param tolerance Convergence tolerance
@@ -400,7 +494,6 @@ export class EncryptedIndex {
 	} = {}): Promise<TrainResponse> {
 		try {
 			const trainRequest: TrainRequest = this.withKey({
-				indexName: this.indexName,
 				batchSize: batchSize ?? undefined,
 				maxIters: maxIters ?? undefined,
 				tolerance: tolerance ?? undefined,
@@ -408,7 +501,7 @@ export class EncryptedIndex {
 				maxMemory: maxMemory ?? undefined,
 			});
 
-			const response = await this.api.trainIndex({
+			const response = await this.api.collections.trainCollection({
 				trainRequest,
 			});
 			return response as TrainResponse;
@@ -418,13 +511,15 @@ export class EncryptedIndex {
 	}
 
 	/**
-	 * Add or update vectors in the index
+	 * Add or update vectors in the collection
 	 *
 	 * This method accepts either items (VectorItem[]) or parallel arrays (ids + vectors)
 	 *
-	 * @param items Array of VectorItems containing id, vector, and optional metadata/contents
+	 * @param items Array of VectorItems containing id, vector, and optional metadata/document
 	 * @param ids Array of ID strings for each vector (used with vectors parameter)
 	 * @param vectors Array of vector embeddings corresponding to each ID (used with ids parameter)
+	 * @param documents Optional text for each ID, parallel to `ids`
+	 * @param contents Deprecated name for `documents`; passing both throws
 	 * @returns Promise resolving to operation result with status and details
 	 * @throws Error with detailed validation information for invalid inputs
 	 */
@@ -433,14 +528,18 @@ export class EncryptedIndex {
 		ids,
 		vectors,
 		metadata,
+		documents: newDocuments,
 		contents,
 	}: {
 		items?: VectorItem[];
 		ids?: string[];
 		vectors?: number[][] | Float32Array;
 		metadata?: (Record<string, unknown> | null)[];
+		documents?: (string | null)[];
+		/** @deprecated Use `documents`. */
 		contents?: (string | null)[];
 	}): Promise<UpsertResponse> {
+		const documents = renamed("documents", newDocuments, "contents", contents);
 		// Route to binary endpoint if vectors is Float32Array
 		if (vectors instanceof Float32Array) {
 			if (!ids) {
@@ -453,12 +552,12 @@ export class EncryptedIndex {
 					`Array length mismatch: ${ids.length} IDs provided but ${metadata.length} metadata entries provided`,
 				);
 			}
-			if (contents !== undefined && contents.length !== ids.length) {
+			if (documents !== undefined && documents.length !== ids.length) {
 				throw new CyborgDBValidationError(
-					`Array length mismatch: ${ids.length} IDs provided but ${contents.length} contents entries provided`,
+					`Array length mismatch: ${ids.length} IDs provided but ${documents.length} documents provided`,
 				);
 			}
-			return this._upsertBinary({ ids, vectors, metadata, contents });
+			return this._upsertBinary({ ids, vectors, metadata, documents });
 		}
 
 		try {
@@ -499,10 +598,10 @@ export class EncryptedIndex {
 						);
 					}
 
-					// Vector is required unless contents is provided (for auto-embedding)
-					if (!item.vector && !item.contents) {
+					// Vector is required unless a document is provided (for auto-embedding)
+					if (!item.vector && !itemDocument(item)) {
 						throw new CyborgDBValidationError(
-							`Invalid VectorItem at index ${i} (id: "${item.id}"): Must provide either 'vector' or 'contents' field`,
+							`Invalid VectorItem at index ${i} (id: "${item.id}"): Must provide either 'vector' or 'document' field`,
 						);
 					}
 
@@ -574,9 +673,9 @@ export class EncryptedIndex {
 					);
 				}
 
-				if (contents !== undefined && contents.length !== ids.length) {
+				if (documents !== undefined && documents.length !== ids.length) {
 					throw new CyborgDBValidationError(
-						`Array length mismatch: ${ids.length} IDs provided but ${contents.length} contents entries provided`,
+						`Array length mismatch: ${ids.length} IDs provided but ${documents.length} documents provided`,
 					);
 				}
 
@@ -627,7 +726,7 @@ export class EncryptedIndex {
 				finalItems = ids.map((id, index) => ({
 					id: id.toString(),
 					vector: vectors[index],
-					contents: contents?.[index] ?? undefined,
+					document: documents?.[index] ?? undefined,
 					metadata: metadata?.[index] ?? undefined,
 				}));
 			} else {
@@ -638,12 +737,13 @@ export class EncryptedIndex {
 
 			// Convert items to the format expected by the API
 			const processedItems: WireVectorItem[] = finalItems.map((item, index) => {
+				const document = itemDocument(item);
 				return {
 					id: item.id,
 					vector: item.vector,
-					contents:
-						item.contents != null
-							? contentsToText(item.contents, index, item.id)
+					document:
+						document != null
+							? documentToText(document, index, item.id)
 							: undefined,
 					// Date values become epoch ms (the contract's datetime encoding);
 					// left alone they would JSON-serialize as ISO strings.
@@ -654,11 +754,10 @@ export class EncryptedIndex {
 			});
 
 			const upsertRequest: UpsertRequest = this.withKey({
-				indexName: this.indexName,
 				items: processedItems,
 			});
 
-			const response = await this.api.upsertVectors({
+			const response = await this.api.vectors.upsertVectors({
 				upsertRequest,
 			});
 			return response as UpsertResponse;
@@ -686,27 +785,28 @@ export class EncryptedIndex {
 			// single translation point so callers get a typed error. Previously
 			// this branch wrapped API errors in a plain Error, which made the
 			// typed path unreachable from upsert.
-			handleApiError(error, { indexName: this.indexName });
+			handleApiError(error, { collectionName: this.collectionName });
 		}
 	}
 
 	/**
-	 * Search for semantically similar vectors in the index.
+	 * Search for semantically similar vectors in the collection.
 	 * Supports single vector, batch vectors, or content-based queries.
 	 *
 	 * @param queryVectors Single vector [0.1, 0.2] or batch [[0.1, 0.2], [0.3, 0.4]]
-	 * @param queryContents Optional text content to embed and search (alternative to queryVectors)
+	 * @param queryDocument Optional text to embed and search (alternative to queryVectors)
+	 * @param queryContents Deprecated name for `queryDocument`; passing both throws
 	 * @param topK Maximum number of results to return per query
 	 * @param nProbes Number of cluster centers to search
 	 * @param filters Metadata filters (MongoDB-style queries supported)
 	 * @param include Fields to return: any of `"distance"`, `"metadata"` (`id`
 	 *   is always returned, and hybrid queries always return `score`). Omitted
-	 *   means IDs only. Any other value, including `"vector"` and `"contents"`,
+	 *   means IDs only. Any other value, including `"vector"` and `"document"`,
 	 *   throws a `CyborgDBValidationError` before the request is sent; use
 	 *   `get()` with the result IDs instead.
 	 * @param greedy Use faster approximate search
 	 * @param text Query text for a BM25 leg — turns this into a hybrid (BM25 +
-	 *   vector) query against an index with at least one `full_text` field; a
+	 *   vector) query against a collection with at least one `full_text` field; a
 	 *   query vector is still required. Hybrid results carry a fused `score`
 	 *   (larger = more relevant) instead of `distance`. Omitted/empty leaves the
 	 *   query text-free (pure vector search).
@@ -722,10 +822,11 @@ export class EncryptedIndex {
 	 * @param windowMult Per-leg candidate depth as a multiple of `topK` (>= 1;
 	 *   omitted means 3).
 	 * @returns Promise resolving to QueryResponse
-	 * @throws Error if neither queryVectors nor queryContents provided
+	 * @throws Error if neither queryVectors nor queryDocument provided
 	 */
 	async query({
 		queryVectors,
+		queryDocument: newQueryDocument,
 		queryContents,
 		topK,
 		nProbes,
@@ -743,6 +844,8 @@ export class EncryptedIndex {
 		windowMult,
 	}: {
 		queryVectors?: number[] | number[][] | Float32Array;
+		queryDocument?: string;
+		/** @deprecated Use `queryDocument`. */
 		queryContents?: string;
 		topK?: number;
 		nProbes?: number;
@@ -759,6 +862,22 @@ export class EncryptedIndex {
 		rrfK?: number;
 		windowMult?: number;
 	}): Promise<QueryResponse> {
+		const queryDocument = renamed(
+			"queryDocument",
+			newQueryDocument,
+			"queryContents",
+			queryContents,
+		);
+		// The contract takes exactly one of the two. Checked here, before the
+		// Float32Array path, which has no field for a document.
+		const hasVectors =
+			queryVectors instanceof Float32Array ||
+			(Array.isArray(queryVectors) && queryVectors.length > 0);
+		if (hasVectors && queryDocument) {
+			throw new CyborgDBValidationError(
+				"Invalid query call: send exactly one of queryVectors and queryDocument",
+			);
+		}
 		const includeFields = checkQueryInclude(include);
 
 		// Route to binary endpoint if queryVectors is Float32Array
@@ -804,15 +923,14 @@ export class EncryptedIndex {
 			}
 		}
 
-		if (!vectors2D && !queryContents) {
+		if (!vectors2D && !queryDocument) {
 			throw new CyborgDBValidationError(
-				"You must provide queryVectors or queryContents.",
+				"You must provide queryVectors or queryDocument.",
 			);
 		}
 
 		try {
 			const requestData: QueryRequest = this.withKey({
-				indexName: this.indexName,
 				topK: topK ?? undefined,
 				nProbes: nProbes ?? undefined,
 				greedy: greedy ?? undefined,
@@ -822,8 +940,8 @@ export class EncryptedIndex {
 				queryVectors: vectors2D
 					? vectors2D.map((vector) => vector.map((v) => Number(v)))
 					: [],
-				queryContents: queryContents ?? undefined,
-				// Hybrid text-leg knobs; only forwarded when set so an index
+				queryDocument: queryDocument ?? undefined,
+				// Hybrid text-leg knobs; only forwarded when set so a collection
 				// without full_text fields keeps seeing text-free requests.
 				text: text ?? undefined,
 				textFields: textFields ?? undefined,
@@ -834,7 +952,7 @@ export class EncryptedIndex {
 				windowMult: windowMult ?? undefined,
 			});
 
-			const response = await this.api.queryVectors({
+			const response = await this.api.vectors.queryVectors({
 				queryRequest: requestData,
 			});
 
@@ -861,18 +979,17 @@ export class EncryptedIndex {
 	}
 
 	/**
-	 * Delete vectors from the index
+	 * Delete vectors from the collection
 	 * @param ids IDs of vectors to delete
 	 * @returns Promise with the result of the operation
 	 */
 	async delete({ ids }: { ids: string[] }): Promise<DeleteResponse> {
 		try {
 			const deleteRequest: DeleteRequest = this.withKey({
-				indexName: this.indexName,
 				ids: ids,
 			});
 
-			const response = await this.api.deleteVectors({
+			const response = await this.api.vectors.deleteVectors({
 				deleteRequest,
 			});
 			return response as DeleteResponse;
@@ -969,12 +1086,11 @@ export class EncryptedIndex {
 
 		try {
 			const queryMetadataRequest: QueryMetadataRequest = this.withKey({
-				indexName: this.indexName,
 				filters: coerceFilters(filters) ?? {},
 				ascending: sortAscending,
 				...(topK !== undefined && { topK }),
 				...(orderByField !== undefined && { orderBy: orderByField }),
-				// Text-leg knobs, only forwarded when set so an index without
+				// Text-leg knobs, only forwarded when set so a collection without
 				// full_text fields keeps seeing text-free requests.
 				...(text !== undefined && { text }),
 				...(textFields !== undefined && { textFields }),
@@ -982,9 +1098,10 @@ export class EncryptedIndex {
 				...(requireAllTerms !== undefined && { requireAllTerms }),
 			});
 
-			const response: QueryMetadataResponse = await this.api.queryMetadata({
-				queryMetadataRequest,
-			});
+			const response: QueryMetadataResponse =
+				await this.api.vectors.queryMetadata({
+					queryMetadataRequest,
+				});
 
 			// Match core's list[MetadataResult]: always { id, ... } rows. A text
 			// query is ranked by relevance and each row carries a BM25 `score`; a
@@ -1015,7 +1132,7 @@ export class EncryptedIndex {
 	async metadataSchema(): Promise<{
 		[field: string]: Required<MetadataFieldPolicy>;
 	}> {
-		const response = await this.describeIndex(this.indexName);
+		const response = await this.describeCollection();
 		// Normalize each policy to the full { filterable, pattern, fullText }
 		// shape (matching py's property), so callers never branch on a missing
 		// key.
@@ -1039,29 +1156,23 @@ export class EncryptedIndex {
 	 * @returns Promise with the BM25 config, or `null` when not configured
 	 */
 	async bm25(): Promise<BM25Description | null> {
-		const response = await this.describeIndex(this.indexName);
+		const response = await this.describeCollection();
 		return toBM25(response.bm25);
 	}
 
 	/**
-	 * List all vector IDs in the index
-	 * @returns Promise with object containing array of vector IDs and count
+	 * List all vector IDs in the collection. Use `ids.length` for the count.
+	 * @returns Promise with an object holding the array of vector IDs
 	 */
-	async listIds(): Promise<{ ids: string[]; count: number }> {
+	async listIds(): Promise<{ ids: string[] }> {
 		try {
-			const listIDsRequest: ListIDsRequest = this.withKey({
-				indexName: this.indexName,
-			});
+			const listIDsRequest: ListIDsRequest = this.withKey({});
 
-			const response = await this.api.listIds({
+			const response = await this.api.vectors.listIds({
 				listIDsRequest,
 			});
-			const responseBody: ListIDsResponse = response;
 
-			return {
-				ids: responseBody.ids,
-				count: responseBody.count,
-			};
+			return { ids: response.ids };
 		} catch (error: unknown) {
 			handleApiError(error);
 		}
@@ -1075,27 +1186,27 @@ export class EncryptedIndex {
 		ids,
 		vectors,
 		metadata,
-		contents,
+		documents,
 	}: {
 		ids: string[];
 		vectors: number[][] | Float32Array;
 		metadata?: (Record<string, unknown> | null)[];
-		contents?: (string | null)[];
+		documents?: (string | null)[];
 	}): Promise<UpsertResponse> {
 		try {
-			// Validate metadata and contents length if provided
+			// Validate metadata and documents length if provided
 			if (metadata !== undefined && metadata.length !== ids.length) {
 				throw new CyborgDBValidationError(
 					`Array length mismatch: ${ids.length} IDs provided but ${metadata.length} metadata entries provided`,
 				);
 			}
-			if (contents !== undefined && contents.length !== ids.length) {
+			if (documents !== undefined && documents.length !== ids.length) {
 				throw new CyborgDBValidationError(
-					`Array length mismatch: ${ids.length} IDs provided but ${contents.length} contents entries provided`,
+					`Array length mismatch: ${ids.length} IDs provided but ${documents.length} documents provided`,
 				);
 			}
-			const contentsText = contents?.map((value, i) =>
-				value == null ? value : contentsToText(value, i, ids[i]),
+			const documentsText = documents?.map((value, i) =>
+				value == null ? value : documentToText(value, i, ids[i]),
 			);
 
 			// Convert vectors to Float32Array if needed and get dimension
@@ -1153,16 +1264,14 @@ export class EncryptedIndex {
 				metadata: metadata
 					? (coerceDatetimes(metadata) as BinaryVectorBatch["metadata"])
 					: undefined,
-				// Cast contents to expected type - the API accepts string | null for each item
-				contents: contentsText as BinaryVectorBatch["contents"],
+				document: documentsText as BinaryVectorBatch["document"],
 			};
 
 			const binaryUpsertRequest: BinaryUpsertRequest = this.withKey({
-				indexName: this.indexName,
 				batch,
 			});
 
-			const response = await this.api.upsertVectorsBinary({
+			const response = await this.api.vectors.upsertVectorsBinary({
 				binaryUpsertRequest,
 			});
 			return response as UpsertResponse;
@@ -1254,7 +1363,6 @@ export class EncryptedIndex {
 			};
 
 			const binaryQueryRequest: BinaryQueryRequest = this.withKey({
-				indexName: this.indexName,
 				batch,
 				topK: topK ?? undefined,
 				nProbes: nProbes ?? undefined,
@@ -1272,7 +1380,7 @@ export class EncryptedIndex {
 				windowMult: windowMult ?? undefined,
 			});
 
-			const response = await this.api.queryVectorsBinary({
+			const response = await this.api.vectors.queryVectorsBinary({
 				binaryQueryRequest,
 			});
 			return response as QueryResponse;
@@ -1284,17 +1392,17 @@ export class EncryptedIndex {
 	// ------------------------------------------------------------------
 	// RBAC — user management (root API key required)
 	//
-	// A user is scoped to this one index with a permission set drawn from
+	// A user is scoped to this one collection with a permission set drawn from
 	// {"read", "write"}, enforced cryptographically by the service: the
 	// wrapped data-encryption keys that exist for a user *are* their
 	// permission set, so there is no policy blob to keep in sync and
 	// revoking a user erases their keys. These routes are only accepted
-	// when the service runs with CYBORGDB_SERVICE_ROOT_KEY set and this client
+	// when the service runs with CYBORGDB_ROOT_API_KEY set and this client
 	// was constructed with that root key.
 	// ------------------------------------------------------------------
 
 	/**
-	 * Mint a user API key scoped to this index.
+	 * Mint a user API key scoped to this collection.
 	 *
 	 * @param permissions Non-empty subset of `{"read", "write"}`. The grant
 	 *   is enforced cryptographically by the service, not by a checked
@@ -1302,8 +1410,8 @@ export class EncryptedIndex {
 	 * @returns `{ userId, apiKey }`. The `apiKey` is returned **exactly
 	 *   once** and is never stored by the service — capture it now, it
 	 *   cannot be recovered. Hand it to the user; they authenticate by
-	 *   passing it as `apiKey` to `CyborgDB` and need no index key of
-	 *   their own.
+	 *   passing it as `apiKey` to `CyborgDB` and need no encryption key
+	 *   of their own.
 	 * @throws Error if the user could not be created (e.g. the client is
 	 *   not using the root key, or `permissions` is invalid).
 	 */
@@ -1313,16 +1421,17 @@ export class EncryptedIndex {
 		permissions: string[];
 	}): Promise<{ userId: string; apiKey: string }> {
 		try {
-			// SDK-supplied-KEK indexes: the service needs the index key to
-			// unwrap the root DEK and re-wrap it under the new user's key.
-			// Like listUsers and deleteUser, it goes in the X-Index-Key
-			// header; the service rejects it in the body. KMS-backed indexes
-			// resolve it server-side, so the header is omitted.
+			// A collection created with an encryptionKey: the service needs
+			// the key to unwrap the root DEK and re-wrap it under the new
+			// user's key. Like listUsers and deleteUser, it goes in the
+			// X-Encryption-Key header; the service rejects it in the body.
+			// KMS-backed collections resolve it server-side, so the header is
+			// omitted.
 			const createUserRequest: CreateUserRequest = { permissions };
-			const response = await this.api.createUser({
-				indexName: this.indexName,
+			const response = await this.api.users.createUser({
+				collectionName: this.collectionName,
 				createUserRequest,
-				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
+				...this.keyHeader(),
 			});
 			return { userId: response.userId, apiKey: response.apiKey };
 		} catch (error: unknown) {
@@ -1331,7 +1440,7 @@ export class EncryptedIndex {
 	}
 
 	/**
-	 * List the users provisioned for this index.
+	 * List the users provisioned for this collection.
 	 *
 	 * @returns Array of `{ userId, permissions }`. Permissions are derived
 	 *   from which wrapped keys exist for each user (the cryptographic
@@ -1341,9 +1450,9 @@ export class EncryptedIndex {
 	 */
 	async listUsers(): Promise<{ userId: string; permissions: string[] }[]> {
 		try {
-			const response = await this.api.listUsers({
-				indexName: this.indexName,
-				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
+			const response = await this.api.users.listUsers({
+				collectionName: this.collectionName,
+				...this.keyHeader(),
 			});
 			return response.users.map((u) => ({
 				userId: u.userId,
@@ -1355,7 +1464,7 @@ export class EncryptedIndex {
 	}
 
 	/**
-	 * Revoke a user, erasing their wrapped keys for this index.
+	 * Revoke a user, erasing their wrapped keys for this collection.
 	 *
 	 * After this returns, the user's API key is rejected on the next
 	 * request — the service can no longer unwrap any key for them.
@@ -1366,13 +1475,25 @@ export class EncryptedIndex {
 	 */
 	async deleteUser({ userId }: { userId: string }): Promise<void> {
 		try {
-			await this.api.deleteUser({
-				indexName: this.indexName,
+			await this.api.users.deleteUser({
+				collectionName: this.collectionName,
 				userId,
-				...(this.indexKeyHex !== undefined && { xIndexKey: this.indexKeyHex }),
+				...this.keyHeader(),
 			});
 		} catch (error: unknown) {
 			handleApiError(error);
 		}
 	}
+
+	// The users routes take the key as the X-Encryption-Key header.
+	private keyHeader(): { xEncryptionKey?: string } {
+		return this.encryptionKeyHex !== undefined
+			? { xEncryptionKey: this.encryptionKeyHex }
+			: {};
+	}
 }
+
+/** @deprecated Use {@link Collection}. */
+export const EncryptedIndex = Collection;
+/** @deprecated Use {@link Collection}. */
+export type EncryptedIndex = Collection;

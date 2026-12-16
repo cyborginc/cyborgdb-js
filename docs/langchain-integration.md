@@ -31,15 +31,15 @@ const client = new CyborgDB({
   verifySsl: false
 });
 
-// Generate an encryption key for your index
-const indexKey = CyborgVectorStore.generateKey();
+// Generate an encryption key for your collection
+const encryptionKey = CyborgVectorStore.generateKey();
 
 // Create a vector store with your embedding model
 const vectorStore = new CyborgVectorStore(
   yourEmbeddingModel, // Your LangChain-compatible embedding model
   {
-    indexName: 'my-encrypted-index',
-    indexKey: indexKey,
+    collectionName: 'my-encrypted-collection',
+    encryptionKey,
     apiKey: 'your-api-key',
     baseUrl: 'http://localhost:8000',
     embedding: yourEmbeddingModel,
@@ -145,8 +145,8 @@ const vectorStore = await CyborgVectorStore.fromTexts(
   metadatas,
   embeddings,
   {
-    indexName: 'text-index',
-    indexKey: CyborgVectorStore.generateKey(),
+    collectionName: 'text-collection',
+    encryptionKey: CyborgVectorStore.generateKey(),
     apiKey: 'your-api-key',
     baseUrl: 'http://localhost:8000',
     embedding: embeddings
@@ -161,8 +161,8 @@ const vectorStore = await CyborgVectorStore.fromDocuments(
   documents,
   embeddings,
   {
-    indexName: 'doc-index',
-    indexKey: CyborgVectorStore.generateKey(),
+    collectionName: 'doc-collection',
+    encryptionKey: CyborgVectorStore.generateKey(),
     apiKey: 'your-api-key',
     baseUrl: 'http://localhost:8000',
     embedding: embeddings
@@ -170,14 +170,14 @@ const vectorStore = await CyborgVectorStore.fromDocuments(
 );
 ```
 
-### Load Existing Index
+### Load Existing Collection
 
 ```typescript
 const vectorStore = await CyborgVectorStore.fromExistingIndex(
   embeddings,
   {
-    indexName: 'existing-index',
-    indexKey: yourStoredKey, // Use the same key that created the index
+    collectionName: 'existing-collection',
+    encryptionKey: yourStoredKey, // Use the same key that created the collection
     apiKey: 'your-api-key',
     baseUrl: 'http://localhost:8000',
     embedding: embeddings
@@ -193,12 +193,12 @@ const vectorStore = await CyborgVectorStore.fromExistingIndex(
 - `euclidean`: Euclidean distance
 - `squared_euclidean`: Squared Euclidean distance
 
-### Index Configuration Parameters
+### Collection Configuration Parameters
 
 ```typescript
 const config = {
-  indexName: 'advanced-index',
-  indexKey: indexKey,
+  collectionName: 'advanced-collection',
+  encryptionKey,
   apiKey: 'your-api-key',
   baseUrl: 'http://localhost:8000',
   embedding: embeddings,
@@ -242,7 +242,7 @@ class CustomEmbeddings implements Embeddings {
 
 ## Best Practices
 
-1. **Key Management**: Store your encryption keys securely. The same key must be used to access an encrypted index.
+1. **Key Management**: Store your encryption keys securely. The same key must be used to access an encrypted collection.
 
 2. **Batch Operations**: When adding multiple documents, use batch operations for better performance:
    ```typescript
@@ -257,7 +257,7 @@ class CustomEmbeddings implements Embeddings {
    });
    ```
 
-4. **Index Configuration**: The DiskIVF index handles both small and large
+4. **Collection Configuration**: A collection's DiskIVF index handles both small and large
    datasets — set `dimension` to match your embedding model's output size.
 
 ## Error Handling
@@ -266,7 +266,7 @@ class CustomEmbeddings implements Embeddings {
 try {
   const results = await vectorStore.similaritySearch('query');
 } catch (error) {
-  if (error.message.includes('Index not initialized')) {
+  if (error.message.includes('Collection not initialized')) {
     // Handle initialization errors
   } else if (error.message.includes('not found')) {
     // Handle missing documents

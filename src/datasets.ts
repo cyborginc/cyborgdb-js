@@ -15,9 +15,12 @@
  * ```typescript
  * import { Client, loadSampleDataset } from 'cyborgdb';
  *
+ * const client = new Client({ baseUrl: 'http://localhost:8000', apiKey: 'your-api-key' });
+ * const encryptionKey = client.generateKey();
+ *
  * const dataset = await loadSampleDataset();
- * const index = await client.createIndex({ indexName: 'demo', indexKey });
- * await index.upsert({ items: dataset.items });
+ * const collection = await client.createCollection({ collectionName: 'demo', encryptionKey });
+ * await collection.upsert({ items: dataset.items });
  * ```
  */
 

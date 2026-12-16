@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import type { EncryptedIndex, QueryResultItem } from "../index";
+import type { Collection, QueryResultItem } from "../index";
 import type { QueryResponseResults } from "../models/QueryResponseResults";
 
 /** Extract flat array of QueryResultItem from query response results. */
@@ -32,7 +32,7 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Block until every id in `expected` is visible to queryMetadata. */
 export async function waitForIds(
-	index: EncryptedIndex,
+	index: Collection,
 	expected: string[],
 	timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<void> {
@@ -74,7 +74,7 @@ export async function waitFor(
 
 /** Block until none of `gone` are visible — the delete-side counterpart. */
 export async function waitUntilGone(
-	index: EncryptedIndex,
+	index: Collection,
 	gone: string[],
 	timeoutMs = DEFAULT_TIMEOUT_MS,
 ): Promise<void> {

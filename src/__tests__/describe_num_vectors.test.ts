@@ -10,7 +10,7 @@ const KEY = new Uint8Array(32).fill(1);
 const KEY_HEX = "01".repeat(32);
 
 const DESCRIBED = {
-	index_name: "idx",
+	collection_name: "idx",
 	is_trained: true,
 	index_type: "disk_ivf",
 	training_state: "trained",
@@ -28,7 +28,7 @@ const DESCRIBED = {
 };
 
 let describeBody: Record<string, unknown>;
-// Set after loadIndex() so the load itself still succeeds.
+// Set after loadCollection() so the load itself still succeeds.
 let failWith: number | undefined;
 let standIn: Awaited<ReturnType<typeof startStandIn>>;
 
@@ -54,9 +54,9 @@ beforeEach(() => {
 });
 
 const load = ({ keyless = false } = {}) =>
-	new Client({ baseUrl: standIn.url, apiKey: "k" }).loadIndex({
-		indexName: "idx",
-		indexKey: keyless ? undefined : KEY,
+	new Client({ baseUrl: standIn.url, apiKey: "k" }).loadCollection({
+		collectionName: "idx",
+		encryptionKey: keyless ? undefined : KEY,
 	});
 
 const lastRequest = () => standIn.requests[standIn.requests.length - 1];
@@ -65,6 +65,7 @@ describe("describe()", () => {
 	it("maps every field", async () => {
 		const index = await load();
 		expect(await index.describe()).toEqual({
+			collectionName: "idx",
 			indexName: "idx",
 			indexType: "disk_ivf",
 			dimension: 384,
@@ -121,15 +122,15 @@ describe("describe()", () => {
 		const index = await load();
 		await index.describe();
 		expect(lastRequest()).toMatchObject({
-			url: "/v1/indexes/describe",
-			body: { index_name: "idx", index_key: KEY_HEX },
+			url: "/v1/collections/describe",
+			body: { collection_name: "idx", encryption_key: KEY_HEX },
 		});
 	});
 
 	it("sends no key for a KMS-managed index", async () => {
 		const index = await load({ keyless: true });
 		await index.describe();
-		expect(lastRequest().body).toEqual({ index_name: "idx" });
+		expect(lastRequest().body).toEqual({ collection_name: "idx" });
 	});
 
 	it("maps errors to typed errors", async () => {
@@ -150,7 +151,7 @@ describe("getNumVectors()", () => {
 		await index.getNumVectors();
 		expect(lastRequest()).toMatchObject({
 			url: "/v1/vectors/num_vectors",
-			body: { index_name: "idx", index_key: KEY_HEX },
+			body: { collection_name: "idx", encryption_key: KEY_HEX },
 		});
 	});
 

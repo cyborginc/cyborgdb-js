@@ -3,7 +3,7 @@
  *
  * `handleApiError` normalizes the various error shapes emitted by the
  * typescript-fetch generator (response/body/cause/code) into a single thrown
- * `Error`. Used by both the `CyborgDB` client and `EncryptedIndex` so the two
+ * `Error`. Used by both the `CyborgDB` client and `Collection` so the two
  * don't carry divergent copies of this logic.
  */
 import type { ErrorResponse, FieldError } from "./models";
@@ -76,7 +76,9 @@ export interface CyborgDBErrorContext {
 	detail?: string | null;
 	/** Retry-After in seconds, or null when absent. */
 	retryAfter?: number | null;
-	/** Index this call targeted, when the call site knows it. */
+	/** Collection this call targeted, when the call site knows it. */
+	collectionName?: string | null;
+	/** @deprecated Use `collectionName`; taken when `collectionName` is absent. */
 	indexName?: string | null;
 	/** What went wrong; see `CyborgDBError.kind`. */
 	kind?: string | null;
@@ -97,6 +99,9 @@ export class CyborgDBError extends Error {
 	readonly requestId: string | null;
 	readonly detail: string | null;
 	readonly retryAfter: number | null;
+	/** Collection this call targeted, when the call site knows it. */
+	readonly collectionName: string | null;
+	/** @deprecated Use `collectionName`, which holds the same value. */
 	readonly indexName: string | null;
 	/**
 	 * What went wrong, for branching where a status is shared (401 is
@@ -126,7 +131,8 @@ export class CyborgDBError extends Error {
 		this.requestId = context.requestId ?? null;
 		this.detail = context.detail ?? null;
 		this.retryAfter = context.retryAfter ?? null;
-		this.indexName = context.indexName ?? null;
+		this.collectionName = context.collectionName ?? context.indexName ?? null;
+		this.indexName = this.collectionName;
 		this.kind =
 			context.kind ?? (new.target as typeof CyborgDBError).defaultKind;
 		this.errors = context.errors ?? [];
@@ -144,10 +150,10 @@ export class CyborgDBValidationError extends CyborgDBError {
 }
 
 /**
- * HTTP 401 and 403. Check the API key, the index key and permissions.
+ * HTTP 401 and 403. Check the API key, the encryption key and permissions.
  *
  * Inspect `kind` to tell them apart: `unauthenticated` (API key missing or
- * rejected), `wrong_key` (the index key doesn't decrypt the index),
+ * rejected), `wrong_key` (the encryption key doesn't decrypt the collection),
  * `permission_denied` or `quota_exceeded`.
  */
 export class CyborgDBAuthenticationError extends CyborgDBError {
@@ -338,7 +344,7 @@ function isNetworkFailure(error: unknown): boolean {
  */
 export function handleApiError(
 	error: unknown,
-	context: { indexName?: string } = {},
+	context: { collectionName?: string } = {},
 ): never {
 	// Already classified by an inner call; a second pass would find no
 	// response on it and downgrade it to a plain Error.
@@ -421,7 +427,7 @@ export function handleApiError(
 		requestId: headerValue(headers, "X-Request-Id"),
 		detail,
 		retryAfter,
-		indexName: context.indexName ?? null,
+		collectionName: context.collectionName ?? null,
 		kind: kindOf(errorBody) ?? kindForStatus(status),
 		errors: fieldErrorsOf(errorBody),
 		cause: error,

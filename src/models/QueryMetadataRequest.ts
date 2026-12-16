@@ -26,7 +26,7 @@ import {
  */
 export interface QueryMetadataRequest {
     /**
-     * Query text for a BM25 full-text leg. Requires an index with at least one full_text field. Omitted/empty leaves the query text-free.
+     * Query text for a BM25 full-text leg. Requires a collection with at least one full_text field. Omitted/empty leaves the query text-free.
      * @type {string}
      * @memberof QueryMetadataRequest
      */
@@ -50,19 +50,19 @@ export interface QueryMetadataRequest {
      */
     requireAllTerms?: boolean | null;
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof QueryMetadataRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof QueryMetadataRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
-     * Arbitrary JSON object stored alongside the vector. Schemaless — the index's `metadata_schema` governs how fields are indexed, not what may be stored. Nested objects are addressable by dot-path in filters (`loc.city`); dates have no native type, store them as epoch millis.
+     * Metadata filters as a JSON object; empty matches everything. Same operators as `/query` EXCEPT `$type`, and with one important difference: this endpoint resolves the filter entirely from the metadata index, with no post-filter fallback, so the collection's `metadata_schema` is enforced. `$regex` / `$contains` require a `pattern` field, and a field declared `filterable: false` cannot be filtered on at all — both raise 400. Use `/query` with a vector for those. Nested dot-paths (`loc.city`) are supported.
      * @type {{ [key: string]: any; }}
      * @memberof QueryMetadataRequest
      */
@@ -91,7 +91,6 @@ export interface QueryMetadataRequest {
  * Check if a given object implements the QueryMetadataRequest interface.
  */
 export function instanceOfQueryMetadataRequest(value: object): value is QueryMetadataRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     return true;
 }
 
@@ -109,8 +108,8 @@ export function QueryMetadataRequestFromJSONTyped(json: any, ignoreDiscriminator
         'textFields': json['text_fields'] == null ? undefined : json['text_fields'],
         'textFieldWeights': json['text_field_weights'] == null ? undefined : json['text_field_weights'],
         'requireAllTerms': json['require_all_terms'] == null ? undefined : json['require_all_terms'],
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'filters': json['filters'] == null ? undefined : json['filters'],
         'topK': json['top_k'] == null ? undefined : json['top_k'],
         'orderBy': json['order_by'] == null ? undefined : QueryMetadataRequestOrderByFromJSON(json['order_by']),
@@ -133,8 +132,8 @@ export function QueryMetadataRequestToJSONTyped(value?: QueryMetadataRequest | n
         'text_fields': value['textFields'],
         'text_field_weights': value['textFieldWeights'],
         'require_all_terms': value['requireAllTerms'],
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'filters': value['filters'],
         'top_k': value['topK'],
         'order_by': QueryMetadataRequestOrderByToJSON(value['orderBy']),

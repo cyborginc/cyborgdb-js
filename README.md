@@ -22,8 +22,8 @@ This SDK talks to `cyborgdb-service`, which you self-host alongside your app. Th
 - **Encryption-in-use**: Search runs over ciphertext; only the final top-k candidates are decrypted, transiently, in the service to rerank
 - **Encrypted ANN**: Disk-backed encrypted DiskIVF index ([benchmarks](https://www.cyborg.co/performance))
 - **Filters on encrypted metadata**: Combine vector similarity with equality and range predicates in a single request
-- **BYOK / HYOK**: Wrap per-index keys with AWS KMS or AWS Secrets Manager, or hold the key client-side — you control the key material
-- **Per-tenant key isolation**: Per-index, per-user keys with cryptographic RBAC; revoke a user and their keys are erased
+- **BYOK / HYOK**: Wrap per-collection keys with AWS KMS or AWS Secrets Manager, or hold the key client-side — you control the key material
+- **Per-tenant key isolation**: Per-collection, per-user keys with cryptographic RBAC; revoke a user and their keys are erased
 - **TypeScript-first API**: Complete type definitions and IntelliSense for JavaScript and TypeScript apps
 
 ## Getting Started
@@ -58,12 +58,12 @@ const client = new Client({
 });
 
 // Generate a 32-byte encryption key
-const indexKey = client.generateKey();
+const encryptionKey = client.generateKey();
 
-// Create an encrypted index
-const index = await client.createIndex({
-  indexName: 'my-index',
-  indexKey: indexKey,
+// Create an encrypted collection
+const collection = await client.createCollection({
+  collectionName: 'my-collection',
+  encryptionKey,
 });
 
 // Add encrypted vector items
@@ -71,22 +71,22 @@ const items = [
   {
     id: 'doc1',
     vector: [0.1, 0.2, 0.3, /* ... 128 dimensions */],
-    contents: 'Hello world!',
+    document: 'Hello world!',
     metadata: { category: 'greeting', language: 'en' }
   },
   {
     id: 'doc2', 
     vector: [0.4, 0.5, 0.6, /* ... 128 dimensions */],
-    contents: 'Bonjour le monde!',
+    document: 'Bonjour le monde!',
     metadata: { category: 'greeting', language: 'fr' }
   }
 ];
 
-await index.upsert({ items });
+await collection.upsert({ items });
 
-// Query the encrypted index
+// Query the encrypted collection
 const queryVector = [0.1, 0.2, 0.3, /* ... 128 dimensions */];
-const results = await index.query({
+const results = await collection.query({
   queryVectors: queryVector,
   topK: 10,
   include: ['distance']
@@ -109,7 +109,7 @@ const queryVectors = [
   [0.4, 0.5, 0.6, /* ... */]
 ];
 
-const batchResults = await index.query({
+const batchResults = await collection.query({
   queryVectors: queryVectors,
   topK: 5
 });
@@ -119,7 +119,7 @@ const batchResults = await index.query({
 
 ```typescript
 // Search with metadata filters
-const results = await index.query({
+const results = await collection.query({
   queryVectors: queryVector,
   topK: 10,
   nProbes: 1,
@@ -129,64 +129,100 @@ const results = await index.query({
 });
 ```
 
-#### Inspecting Indexes and the Service
+#### Inspecting Collections and the Service
 
 ```typescript
-// Configuration and state of an index, from one call
-const info = await index.describe();
-// { indexName, indexType, dimension, metric, storagePrecision, nLists,
+// Configuration and state of a collection, from one call
+const info = await collection.describe();
+// { collectionName, indexType, dimension, metric, storagePrecision, nLists,
 //   trainingState: 'untrained' | 'training' | 'trained',
 //   metadataSchema, bm25, embeddingModel? }
 
-// Number of vectors stored in the index
-const count = await index.getNumVectors();
+// Number of vectors stored in the collection
+const count = await collection.getNumVectors();
 
-// Which indexes are training now, and the service's retrain threshold
-const { trainingIndexes, retrainThreshold } = await client.getTrainingStatus();
+// The service's training queue: which collections are training or queued
+const { trainingCollections, queuedCollections, currentlyTraining, workerRunning } =
+  await client.getTrainingStatus();
 
 // Embedding models the service can embed with: [{ name, dimension, maxSeqLength }, ...]
 const models = await client.listEmbeddingModels();
 ```
 
-`embeddingModel` is present only when the index was created with one.
+`embeddingModel` is present only when the collection was created with one.
 
 #### Bring Your Own Key (BYOK) via KMS
 
-Indexes can be encrypted under a key managed by a KMS instead of one held by
+Collections can be encrypted under a key managed by a KMS instead of one held by
 the SDK. The KMS entries (`kms.registry`) are configured **server-side** in the
 cyborgdb-service YAML and referenced by name via `kmsName`. The SDK has no KMS
 management surface — see [`BYOK.md`](https://github.com/cyborginc/cyborgdb-service/blob/main/BYOK.md)
 for operator/customer setup.
 
-There are two key-management modes — supply **exactly one** of `indexKey` /
+There are two key-management modes — supply **exactly one** of `encryptionKey` /
 `kmsName`:
 
 ```typescript
 // Mode 1 — SDK-managed (default): the SDK supplies the 32-byte key.
-const indexKey = client.generateKey();
-const index = await client.createIndex({
-  indexName: 'my-index',
-  indexKey,
+const encryptionKey = client.generateKey();
+const collection = await client.createCollection({
+  collectionName: 'my-collection',
+  encryptionKey,
 });
 // Loading requires the same key:
-await client.loadIndex({ indexName: 'my-index', indexKey });
+await client.loadCollection({ collectionName: 'my-collection', encryptionKey });
 
 // Mode 2 — KMS-managed: the service generates and wraps the key.
 // Pass a `kmsName` that references a registry entry (`aws-kms` or
-// `aws`/Secrets Manager) and omit `indexKey`.
-const kmsIndex = await client.createIndex({
-  indexName: 'tenant-acme',
+// `aws`/Secrets Manager) and omit `encryptionKey`.
+const kmsCollection = await client.createCollection({
+  collectionName: 'tenant-acme',
   kmsName: 'customer-acme',
 });
 // No key needed to load — the service resolves it from its KMS:
-await client.loadIndex({ indexName: 'tenant-acme' });
+await client.loadCollection({ collectionName: 'tenant-acme' });
 ```
 
-At least one of `indexKey` / `kmsName` is required on `createIndex`, and you
+At least one of `encryptionKey` / `kmsName` is required on `createCollection`, and you
 must not supply both — the service rejects that with a 400 (the named slot
 already determines the key source). Mode 1 is recorded server-side as
 `provider: none`; `none` is not a registry slot you reference by name. The
 LangChain integration accepts the same `kmsName` option in its store config.
+
+#### Names renamed in v0.19
+
+v0.19 renames indexes to collections, the index key to the encryption key, and
+an item's contents to its document. The old names still work and emit a
+`DeprecationWarning` (once per name) naming the replacement; they will be
+removed in a future release. Passing an old name together with its new one
+throws a `CyborgDBValidationError`.
+
+| Old name | New name |
+| --- | --- |
+| `createIndex`, `loadIndex`, `listIndexes` | `createCollection`, `loadCollection`, `listCollections` |
+| `EncryptedIndex` | `Collection` |
+| `indexName`, `indexKey` | `collectionName`, `encryptionKey` |
+| `deleteIndex()`, `getIndexName()` | `deleteCollection()`, `getCollectionName()` |
+| `IndexDescription` (type) | `CollectionDescription` |
+| item key `contents`, `include: ['contents']` | `document`, `include: ['document']` |
+| `upsert({ contents: [...] })` | `upsert({ documents: [...] })` |
+| `query({ queryContents })` | `query({ queryDocument })` |
+| `CreateIndexRequest`, `IndexOperationRequest` (types) | `CreateCollectionRequest`, `CollectionOperationRequest` |
+
+The deprecated type names alias the new types, fields included: a value typed
+`CreateIndexRequest` or `IndexOperationRequest` uses `collectionName` and
+`encryptionKey`, and `indexName` / `indexKey` no longer type-check there. The
+SDK methods themselves (`createIndex()`, `loadIndex()`, `indexKey:`) still
+accept the old names.
+
+Results keep the old keys alongside the new ones for now: `get()` items carry
+`contents` next to `document`, `describe()` carries `indexName` next to
+`collectionName`, errors carry `indexName` next to `collectionName`, and
+`getTrainingStatus()` carries `trainingIndexes` and `queuedIndexes` next to
+`trainingCollections` and `queuedCollections`. `getTrainingStatus()` no longer
+returns `retrainThreshold`, and nothing replaces it: in JavaScript it reads as
+`undefined`, and TypeScript code that uses it no longer compiles. `listIds()`
+now returns only `{ ids }`; use `ids.length` for the count.
 
 ## Supported runtimes
 

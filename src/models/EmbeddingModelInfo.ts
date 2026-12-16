@@ -25,7 +25,7 @@ export interface EmbeddingModelInfo {
      */
     name: string;
     /**
-     * Length of each embedding; indexes created with this model use it as their dimension.
+     * Length of each embedding; collections created with this model use it as their dimension.
      * @type {number}
      * @memberof EmbeddingModelInfo
      */

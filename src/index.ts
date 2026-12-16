@@ -9,13 +9,17 @@
  * Import it from `cyborgdb/integrations/langchain` instead.
  */
 
-import type { QueryRequest } from "./models";
+import type {
+	CollectionOperationRequest,
+	CreateCollectionRequest,
+	QueryRequest,
+} from "./models";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 export const VERSION = require("../package.json").version;
 
 // Main SDK exports
-export { CyborgDB as Client } from "./client";
+export { type CollectionSettings, CyborgDB as Client } from "./client";
 // Export sample dataset loader
 export {
 	DEFAULT_SAMPLE_DATASET,
@@ -27,7 +31,7 @@ export {
 } from "./datasets";
 // Export demo utilities
 export { getDemoApiKey } from "./demo";
-export { EncryptedIndex } from "./encryptedIndex";
+export { Collection, EncryptedIndex } from "./encryptedIndex";
 // Export the typed error classes
 export {
 	CyborgDBAuthenticationError,
@@ -50,14 +54,18 @@ export type {
 export type BatchQueryRequest = Omit<QueryRequest, "queryVectors"> & {
 	queryVectors: number[][];
 };
+/** @deprecated Use `CreateCollectionRequest`. */
+export type CreateIndexRequest = CreateCollectionRequest;
+/** @deprecated Use `CollectionOperationRequest`. */
+export type IndexOperationRequest = CollectionOperationRequest;
 // Export commonly used types and interfaces
 export {
 	BM25Config,
-	CreateIndexRequest,
+	CollectionOperationRequest,
+	CreateCollectionRequest,
 	DeleteRequest,
 	FieldError,
 	GetRequest,
-	IndexOperationRequest,
 	MetadataFieldPolicy,
 	MetadataResult,
 	QueryResultItem,
@@ -67,6 +75,7 @@ export {
 // Export custom strongly-typed interfaces
 export {
 	BM25Description,
+	CollectionDescription,
 	DeleteResponse,
 	EmbeddingModel,
 	FilterExpression,

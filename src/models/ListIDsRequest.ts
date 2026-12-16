@@ -13,30 +13,29 @@
  */
 
 /**
- * Request model for listing all IDs in the index.
+ * Request model for listing all IDs in the collection.
  * @export
  * @interface ListIDsRequest
  */
 export interface ListIDsRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof ListIDsRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof ListIDsRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
 }
 
 /**
  * Check if a given object implements the ListIDsRequest interface.
  */
 export function instanceOfListIDsRequest(value: object): value is ListIDsRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     return true;
 }
 
@@ -50,8 +49,8 @@ export function ListIDsRequestFromJSONTyped(json: any, ignoreDiscriminator: bool
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
     };
 }
 
@@ -66,8 +65,8 @@ export function ListIDsRequestToJSONTyped(value?: ListIDsRequest | null, ignoreD
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
     };
 }
 

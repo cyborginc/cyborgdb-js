@@ -9,7 +9,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { CyborgDB } from "../client";
-import type { EncryptedIndex } from "../encryptedIndex";
+import type { Collection } from "../encryptedIndex";
 import {
 	CyborgDBAuthenticationError,
 	CyborgDBConflictError,
@@ -67,7 +67,7 @@ async function errorFromStatus(
 	const { url, close } = await serverReturning(status, body);
 	try {
 		const client = new CyborgDB({ baseUrl: url, apiKey: "test-key" });
-		await client.listIndexes();
+		await client.listCollections();
 		throw new Error(`HTTP ${status}: expected a rejection, got success`);
 	} catch (err) {
 		return err;
@@ -129,7 +129,7 @@ describe("typed errors", () => {
 		const { url, close } = await serverReturning(200);
 		await close(); // nothing is listening now
 		const client = new CyborgDB({ baseUrl: url, apiKey: "test-key" });
-		await expect(client.listIndexes()).rejects.toBeInstanceOf(
+		await expect(client.listCollections()).rejects.toBeInstanceOf(
 			CyborgDBTransportError,
 		);
 	});
@@ -142,7 +142,7 @@ describe("typed errors", () => {
 			baseUrl: `http://localhost:${port}`,
 			apiKey: "test-key",
 		});
-		const err = await client.listIndexes().catch((e: unknown) => e);
+		const err = await client.listCollections().catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(CyborgDBTransportError);
 		expect((err as Error).message).toMatch(/ECONNREFUSED/);
 	});
@@ -290,22 +290,22 @@ describe("error kinds", () => {
 		const { url, close } = await serverReturning(200);
 		await close(); // nothing is listening now
 		const client = new CyborgDB({ baseUrl: url, apiKey: "test-key" });
-		const err = await client.listIndexes().catch((e: unknown) => e);
+		const err = await client.listCollections().catch((e: unknown) => e);
 		expect(err).toBeInstanceOf(CyborgDBTransportError);
 		expect((err as CyborgDBError).kind).toBe("transport");
 		expect((err as CyborgDBError).errors).toEqual([]);
 	});
 });
 
-// describeIndex classifies the error first; loadIndex must not re-wrap it.
-describe("loadIndex", () => {
+// describeIndex classifies the error first; loadCollection must not re-wrap it.
+describe("loadCollection", () => {
 	async function loadIndexError(status: number): Promise<unknown> {
 		const { url, close } = await serverReturning(status);
 		try {
 			const client = new CyborgDB({ baseUrl: url, apiKey: "test-key" });
-			await client.loadIndex({
-				indexName: "missing",
-				indexKey: new Uint8Array(32),
+			await client.loadCollection({
+				collectionName: "missing",
+				encryptionKey: new Uint8Array(32),
 			});
 			throw new Error(`HTTP ${status}: expected a rejection, got success`);
 		} catch (err) {
@@ -321,7 +321,7 @@ describe("loadIndex", () => {
 		const typed = err as CyborgDBError;
 		expect(typed.statusCode).toBe(status);
 		expect(typed.detail).toBe("synthetic failure");
-		expect(typed.indexName).toBe("missing");
+		expect(typed.collectionName).toBe("missing");
 	});
 
 	it("keeps a transport failure typed", async () => {
@@ -329,7 +329,10 @@ describe("loadIndex", () => {
 		await close();
 		const client = new CyborgDB({ baseUrl: url, apiKey: "test-key" });
 		await expect(
-			client.loadIndex({ indexName: "missing", indexKey: new Uint8Array(32) }),
+			client.loadCollection({
+				collectionName: "missing",
+				encryptionKey: new Uint8Array(32),
+			}),
 		).rejects.toBeInstanceOf(CyborgDBTransportError);
 	});
 });
@@ -345,7 +348,7 @@ describe("handleApiError", () => {
 
 // Checks that run before any request: typed as CyborgDBValidationError with
 // the original message (not re-wrapped as "HTTP error Unknown: ..."), and
-// nothing but the loadIndex describe reaches the server.
+// nothing but the loadCollection describe reaches the server.
 describe("pre-flight argument checks", () => {
 	let url: string;
 	let close: () => Promise<void>;
@@ -355,7 +358,7 @@ describe("pre-flight argument checks", () => {
 		const server: Server = createServer((req, res) => {
 			paths.push(req.url ?? "");
 			res.writeHead(200, { "Content-Type": "application/json" });
-			res.end(JSON.stringify({ index_name: "idx", dimension: 2 }));
+			res.end(JSON.stringify({ collection_name: "idx", dimension: 2 }));
 		});
 		await new Promise<void>((resolve) =>
 			server.listen(0, "127.0.0.1", resolve),
@@ -369,25 +372,25 @@ describe("pre-flight argument checks", () => {
 	});
 
 	const load = () =>
-		new CyborgDB({ baseUrl: url, apiKey: "k" }).loadIndex({
-			indexName: "idx",
-			indexKey: new Uint8Array(32),
+		new CyborgDB({ baseUrl: url, apiKey: "k" }).loadCollection({
+			collectionName: "idx",
+			encryptionKey: new Uint8Array(32),
 		});
 
-	const cases: Array<[string, (index: EncryptedIndex) => Promise<unknown>]> = [
+	const cases: Array<[string, (index: Collection) => Promise<unknown>]> = [
 		[
 			"upsert with mismatched ids and vectors",
 			(i) => i.upsert({ ids: ["a", "b"], vectors: [[0.1, 0.2]] }),
 		],
 		[
-			"upsert item without vector or contents",
+			"upsert item without vector or document",
 			(i) => i.upsert({ items: [{ id: "a" }] }),
 		],
 		[
-			"upsert contents of an unsupported type",
+			"upsert document of an unsupported type",
 			(i) =>
 				i.upsert({
-					items: [{ id: "a", vector: [0.1, 0.2], contents: 42 as never }],
+					items: [{ id: "a", vector: [0.1, 0.2], document: 42 as never }],
 				}),
 		],
 		[
@@ -418,13 +421,16 @@ describe("pre-flight argument checks", () => {
 
 	it.each([
 		[
-			"createIndex without indexKey or kmsName",
-			(c: CyborgDB) => c.createIndex({ indexName: "idx" }),
+			"createCollection without encryptionKey or kmsName",
+			(c: CyborgDB) => c.createCollection({ collectionName: "idx" }),
 		],
 		[
-			"loadIndex with a short key",
+			"loadCollection with a short key",
 			(c: CyborgDB) =>
-				c.loadIndex({ indexName: "idx", indexKey: new Uint8Array(3) }),
+				c.loadCollection({
+					collectionName: "idx",
+					encryptionKey: new Uint8Array(3),
+				}),
 		],
 	])("%s", async (_label, call) => {
 		paths.length = 0;

@@ -1,86 +1,225 @@
-#!/bin/bash
+#!/usr/bin/env bash
+# Regenerates the typescript-fetch client (src/apis, src/models, src/runtime.ts)
+# from the cyborgdb-service contract. Run from the project root:
+#
+#   ./update-openapi-client.sh
+#
+# CI runs this and fails if it changes anything, so the committed client
+# always matches the newest cyborgdb-service on the package index.
+#
+# Where the spec comes from, first match wins:
+#   CYBORGDB_SPEC=path/to/openapi.json   a spec file, to try an unreleased contract
+#   CYBORGDB_SERVICE_BIN=path            an installed cyborgdb-service binary
+#   (neither)                            the newest cyborgdb-service, pre-releases
+#                                        included, pip-installed into a throwaway
+#                                        venv; pip must reach the CodeArtifact
+#                                        index (PIP_INDEX_URL), whose dev builds
+#                                        follow the service's main branch
+# A service binary is started on a free port with its own empty data directory,
+# and the spec is read from GET /v1/openapi.json.
+#
+# Before generating, the spec is pre-processed:
+#   - every `examples` key is removed: OpenAPI Generator 7.22.0 attaches the
+#     wrong description to a property whose schema carries one. Keys of name
+#     maps (`properties`, `paths`, ...) are names, and literal values
+#     (`default`, `enum`, ...) are data, so an `examples` there is kept;
+#   - everything marked `deprecated: true` is removed: operations, parameters
+#     and schema properties (and their `required` entries). The deprecated
+#     names exist for clients built before v0.19; this client uses only the
+#     current ones, and its own deprecated names are hand-written aliases.
+# cyborgdb-py and cyborgdb-go pre-process the same way; keep the rules in step.
+#
+# Needs: Node.js (npx), Java 11+ for the generator, and python3 to install the
+# service.
 
-set -e
+set -euo pipefail
 
-# The spec's source of truth is cyborgdb-service; pass a path to override.
-SPEC="${1:-../cyborgdb-service/openapi/openapi.json}"
+cd "$(dirname "$0")"
 
-echo "Generating TypeScript client from $SPEC..."
+GENERATOR_CLI="@openapitools/openapi-generator-cli@2.44.1"  # the generator itself is pinned in openapitools.json
+# Everything the generator writes. src/index.ts is hand-written and protected
+# by src/.openapi-generator-ignore; src/docs and src/.openapi-generator are
+# git-ignored.
+GENERATED=(src/apis src/models src/runtime.ts src/docs src/.openapi-generator)
 
-if [ ! -f "$SPEC" ]; then
-    echo "Error: $SPEC not found! Usage: $0 [path/to/openapi.json]"
-    exit 1
+SOURCE=""
+WORK="$(mktemp -d)"
+SERVICE_PID=""
+cleanup() {
+    if [ -n "$SERVICE_PID" ]; then
+        kill "$SERVICE_PID" 2>/dev/null || true
+        wait "$SERVICE_PID" 2>/dev/null || true
+    fi
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# Starts the service binary $1 and saves the spec it serves to $WORK/served.json.
+fetch_spec() {
+    local bin="$1" port data log url
+    port="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });')"
+    data="$WORK/service"
+    log="$WORK/service.log"
+    mkdir -p "$data/disk" "$data/tmp"
+    url="http://127.0.0.1:$port"
+    # The service starts from $data, so a relative path must be made absolute
+    # first; a bare command still resolves through PATH.
+    case "$bin" in
+        /*) ;;
+        */*) bin="$PWD/$bin" ;;
+    esac
+
+    # A clean environment, so no CYBORGDB_* setting or config file from the
+    # caller's shell (a KMS registry, a root key) can change what starts.
+    (cd "$data" && exec env -i PATH="$PATH" HOME="$data" TMPDIR="$data/tmp" \
+        PORT="$port" CYBORGDB_DB_TYPE=disk CYBORGDB_DISK_PATH="$data/disk" \
+        "$bin") > "$log" 2>&1 &
+    SERVICE_PID=$!
+
+    local health=""
+    for _ in $(seq 1 60); do
+        if ! kill -0 "$SERVICE_PID" 2>/dev/null; then
+            break
+        fi
+        # Bounded, so a service that accepts but never answers can't stall
+        # the loop.
+        if health="$(curl -fsS --max-time 2 "$url/v1/health" 2>/dev/null)"; then
+            break
+        fi
+        sleep 1
+    done
+    if [ -z "$health" ]; then
+        echo "Error: cyborgdb-service did not come up on port $port. Its log:" >&2
+        cat "$log" >&2
+        exit 1
+    fi
+
+    SOURCE="cyborgdb-service $(node -e 'console.log(JSON.parse(process.argv[1]).version ?? "?")' "$health")"
+
+    curl -fsS --max-time 30 "$url/v1/openapi.json" -o "$WORK/served.json"
+    kill "$SERVICE_PID" 2>/dev/null || true
+    wait "$SERVICE_PID" 2>/dev/null || true
+    SERVICE_PID=""
+}
+
+if [ -n "${CYBORGDB_SPEC:-}" ]; then
+    echo "Spec: $CYBORGDB_SPEC (CYBORGDB_SPEC)"
+    SOURCE="$CYBORGDB_SPEC"
+    cp "$CYBORGDB_SPEC" "$WORK/served.json"
+    SPEC_BASE="$(cd "$(dirname "$CYBORGDB_SPEC")" && pwd)"
+elif [ -n "${CYBORGDB_SERVICE_BIN:-}" ]; then
+    echo "Spec: served by $CYBORGDB_SERVICE_BIN"
+    fetch_spec "$CYBORGDB_SERVICE_BIN"
+    SPEC_BASE="$WORK"
+else
+    echo "Spec: served by the newest cyborgdb-service"
+    python3 -m venv "$WORK/venv"
+    # Public PyPI has only releases, so without the CodeArtifact index this
+    # would quietly generate from the last release's contract. An index from
+    # pip's own config (pip.conf) counts as well as PIP_INDEX_URL.
+    pip_config="$("$WORK/venv/bin/pip" config list 2>/dev/null || true)"
+    if [ -z "${PIP_INDEX_URL:-}${PIP_EXTRA_INDEX_URL:-}" ] && [[ "$pip_config" != *index-url* ]]; then
+        echo "Error: no package index is configured, so pip would install the last" >&2
+        echo "cyborgdb-service release from public PyPI rather than a build of service" >&2
+        echo "main. Set PIP_INDEX_URL to the CodeArtifact cyborg-dev index, or set" >&2
+        echo "CYBORGDB_SPEC or CYBORGDB_SERVICE_BIN." >&2
+        exit 1
+    fi
+    "$WORK/venv/bin/pip" install --quiet --disable-pip-version-check --pre cyborgdb-service
+    fetch_spec "$WORK/venv/bin/cyborgdb-service"
+    SPEC_BASE="$WORK"
 fi
 
-# Clean existing generated files
-echo "Cleaning old generated files..."
-rm -rf src/models src/apis
+# The pre-processed copy lives in $WORK, so relative external $refs (possible
+# only in a CYBORGDB_SPEC file) are made absolute against the spec's directory.
+node - "$WORK/served.json" "$WORK/openapi.json" "$SPEC_BASE" <<'JS'
+const fs = require("node:fs");
+const path = require("node:path");
 
-# Generate TypeScript client using typescript-fetch generator
-# Using OpenAPI Generator version 7.22.0
-echo "Generating TypeScript client with OpenAPI Generator 7.22.0..."
-
-# Check if openapi-generator-cli is installed
-if ! command -v openapi-generator-cli &> /dev/null; then
-    echo "Installing openapi-generator-cli..."
-    npm install -g @openapitools/openapi-generator-cli
-fi
-
-# Set the specific version
-export OPENAPI_GENERATOR_VERSION=7.22.0
-
-# typescript-fetch 7.22.0 attaches the wrong description to a property whose
-# schema carries `examples` (embedding_model got the X-Index-Key header's
-# text). Examples don't affect the generated code, so drop them. Keys of
-# name maps (`properties`, `paths`, ...) are user names and literal values
-# (`default`, `enum`, ...) are data, so an `examples` there is kept. The copy
-# lives in a temp dir, so relative external $refs are made absolute.
-SPEC_TMP_DIR=$(mktemp -d)
-node -e '
-const fs = require("fs");
-const path = require("path");
-const [src, dst] = process.argv.slice(1);
-const base = path.dirname(path.resolve(src));
+const [src, dst, base] = process.argv.slice(2);
+const HTTP_METHODS = new Set(["get", "put", "post", "delete", "patch", "head", "options", "trace"]);
 const NAME_MAPS = new Set(["properties", "patternProperties", "$defs", "definitions", "components",
     "schemas", "paths", "responses", "parameters", "requestBodies", "headers", "securitySchemes",
     "links", "callbacks", "content", "encoding", "webhooks", "dependentSchemas"]);
 const LITERALS = new Set(["example", "examples", "default", "enum", "const", "x-examples"]);
-const isExternalRelative = (ref) => !ref.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && !path.isAbsolute(ref);
-const strip = (v, nameMap = false) => {
-    if (Array.isArray(v)) return v.map((x) => strip(x));
-    if (!v || typeof v !== "object") return v;
+
+const deprecated = (node) => node !== null && typeof node === "object" && node.deprecated === true;
+const isExternalRelative = (ref) =>
+    !ref.startsWith("#") && !/^[a-z][a-z0-9+.-]*:/i.test(ref) && !path.isAbsolute(ref);
+
+// Drops examples and everything deprecated, recursively. `mapKey` is set when
+// `node` is a name map, to the key that holds it.
+const prune = (node, mapKey = null) => {
+    if (Array.isArray(node)) return node.filter((item) => !deprecated(item)).map((item) => prune(item));
+    if (node === null || typeof node !== "object") return node;
     const out = {};
-    for (const [k, x] of Object.entries(v)) {
-        if (nameMap) { out[k] = strip(x); continue; }
-        if (k === "examples") continue;
-        if (k === "$ref" && typeof x === "string" && isExternalRelative(x)) { out[k] = path.resolve(base, x); continue; }
-        out[k] = LITERALS.has(k) ? x : strip(x, NAME_MAPS.has(k));
+    for (const [key, value] of Object.entries(node)) {
+        if (mapKey !== null) {
+            if (!(mapKey === "properties" && deprecated(value))) out[key] = prune(value);
+            continue;
+        }
+        if (key === "examples") continue;
+        if (key === "$ref" && typeof value === "string" && isExternalRelative(value)) {
+            out[key] = path.resolve(base, value);
+            continue;
+        }
+        out[key] = LITERALS.has(key) ? value : prune(value, NAME_MAPS.has(key) ? key : null);
+    }
+    // Drop only the requirements of properties removed here; a required name
+    // with no direct property (one inherited through allOf, say) stays.
+    if (Array.isArray(out.required) && mapKey === null && node.properties && typeof node.properties === "object") {
+        const removed = new Set(Object.keys(node.properties).filter((name) => deprecated(node.properties[name])));
+        out.required = out.required.filter((name) => !removed.has(name));
     }
     return out;
 };
-fs.writeFileSync(dst, JSON.stringify(strip(JSON.parse(fs.readFileSync(src, "utf8"))), null, 2));
-' "$SPEC" "$SPEC_TMP_DIR/openapi.json"
 
-# Generate the client
-openapi-generator-cli generate \
-    -i "$SPEC_TMP_DIR/openapi.json" \
+const spec = JSON.parse(fs.readFileSync(src, "utf8"));
+// A local Path Item reference ("#/components/pathItems/..."), resolved so its
+// operations are filtered like inline ones. Other references stay as they are.
+const resolveLocal = (ref) =>
+    ref.slice(2).split("/")
+        .map((part) => part.replace(/~1/g, "/").replace(/~0/g, "~"))
+        .reduce((node, key) => (node !== null && typeof node === "object" ? node[key] : undefined), spec);
+const paths = {};
+for (const [route, raw] of Object.entries(spec.paths ?? {})) {
+    let item = raw;
+    if (typeof raw.$ref === "string" && raw.$ref.startsWith("#/")) {
+        const target = resolveLocal(raw.$ref);
+        if (target !== null && typeof target === "object") {
+            const { $ref, ...siblings } = raw;
+            item = { ...target, ...siblings };
+        }
+    }
+    const kept = Object.fromEntries(
+        Object.entries(item).filter(([key, op]) => !(HTTP_METHODS.has(key) && deprecated(op))),
+    );
+    // Drop a route only when it had operations and all were deprecated; a Path
+    // Item with no inline operations (only a $ref, say) stays.
+    const hadOps = Object.keys(item).some((key) => HTTP_METHODS.has(key));
+    if (!hadOps || Object.keys(kept).some((key) => HTTP_METHODS.has(key))) paths[route] = kept;
+}
+spec.paths = paths;
+fs.writeFileSync(dst, `${JSON.stringify(prune(spec), null, 2)}\n`);
+JS
+
+# The generator never deletes a file it no longer produces, so start empty;
+# a removed schema must not leave its model behind.
+rm -rf "${GENERATED[@]}"
+
+echo "Generating the typescript-fetch client..."
+npx --yes "$GENERATOR_CLI" generate \
+    -i "$WORK/openapi.json" \
     -g typescript-fetch \
-    -o src \
-    --skip-validate-spec
+    -o src
 
-rm -rf "$SPEC_TMP_DIR"
-echo "Generated TypeScript client"
-
-# The typescript-fetch template emits imports the generated file doesn't
-# actually use — `mapValues` in every model, and the `*FromJSONTyped` /
-# `*ToJSONTyped` companion functions in models that only call the
-# non-typed pair. The project's biome.json deliberately ignores
-# src/models/** and src/apis/**, so the normal lint never sees them.
-# Run biome here with a one-off config that DOES include them and strips
-# unused imports.
-echo "Stripping unused imports from generated client..."
-BIOME_TMP_DIR=$(mktemp -d)
-cat > "$BIOME_TMP_DIR/biome.json" <<'BIOMEEOF'
+# The typescript-fetch template emits imports the generated file doesn't use:
+# `mapValues` in every model, and the `*FromJSONTyped` / `*ToJSONTyped`
+# companions in models that only call the non-typed pair. biome.json ignores
+# src/models/** and src/apis/**, so the normal lint never sees them; this
+# one-off config includes them and removes unused imports only. Biome counts
+# that fix as unsafe (an import could have side effects), hence --unsafe.
+cat > "$WORK/biome.json" <<'BIOME'
 {
     "$schema": "https://biomejs.dev/schemas/2.4.16/schema.json",
     "files": { "includes": ["**"] },
@@ -93,20 +232,10 @@ cat > "$BIOME_TMP_DIR/biome.json" <<'BIOMEEOF'
     },
     "formatter": { "enabled": false }
 }
-BIOMEEOF
-# Biome classifies unused-import removal as unsafe (the import could
-# have side effects), so --unsafe is required for the fix to apply.
-# Tolerate exit codes from any other unrelated diagnostics.
-npx biome check --config-path "$BIOME_TMP_DIR" --write --unsafe src/models src/apis || true
-rm -rf "$BIOME_TMP_DIR"
+BIOME
+npx biome check --config-path "$WORK" --write --unsafe src/models src/apis
 
-# Test build
-echo "Testing build..."
-if npm run build > /dev/null 2>&1; then
-    echo "Build successful!"
-else
-    echo "Build completed with warnings (this is normal)"
-fi
+echo "Building..."
+npm run build
 
-echo ""
-echo "Code generation complete!"
+echo "OpenAPI client updated from $SOURCE."

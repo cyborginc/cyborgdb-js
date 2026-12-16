@@ -31,7 +31,7 @@ export interface UpsertResponse {
      */
     message: string;
     /**
-     * Present and true when this upsert queued the index for training.
+     * Present and true when this upsert queued the collection for training.
      * @type {boolean}
      * @memberof UpsertResponse
      */

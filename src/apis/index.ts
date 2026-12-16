@@ -1,3 +1,6 @@
 /* tslint:disable */
 /* eslint-disable */
-export * from './DefaultApi';
+export * from './CollectionsApi';
+export * from './ServiceApi';
+export * from './UsersApi';
+export * from './VectorsApi';

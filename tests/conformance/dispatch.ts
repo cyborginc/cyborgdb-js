@@ -27,7 +27,7 @@ export const VARIANTS = ["json", "binary"];
 /** What the adapter needs from the `cyborgdb` module. */
 export type Sdk = Pick<typeof Cyborgdb, "Client" | "VERSION">;
 type Client = InstanceType<typeof Cyborgdb.Client>;
-type Index = Cyborgdb.EncryptedIndex;
+type Index = Cyborgdb.Collection;
 type Params = Record<string, unknown>;
 /** The options object an SDK method takes. */
 type Options<F extends (...args: any[]) => unknown> = NonNullable<
@@ -587,7 +587,7 @@ export function createAdapter(
 
 	async function listIndexes(params: Params): Promise<unknown> {
 		const client = lookup(clients, params, "client");
-		return encode(await sdk(() => client.listIndexes()));
+		return encode(await sdk(() => client.listCollections()));
 	}
 
 	async function health(params: Params): Promise<unknown> {
@@ -598,11 +598,11 @@ export function createAdapter(
 	async function createIndex(params: Params): Promise<null> {
 		const client = lookup(clients, params, "client");
 		const handleName = requireParam(params, "as");
-		type CreateOptions = Options<Client["createIndex"]>;
+		type CreateOptions = Options<Client["createCollection"]>;
 		const options = {
-			indexName: requireParam(params, "name"),
+			collectionName: requireParam(params, "name"),
 			...pickParams<CreateOptions>(params, {
-				key: "indexKey",
+				key: "encryptionKey",
 				kms_name: "kmsName",
 				dimension: "dimension",
 				metric: "metric",
@@ -619,7 +619,7 @@ export function createAdapter(
 				options.metadataSchema,
 			) as CreateOptions["metadataSchema"];
 		}
-		indexes.set(handleName, await sdk(() => client.createIndex(options)));
+		indexes.set(handleName, await sdk(() => client.createCollection(options)));
 		return null;
 	}
 
@@ -627,12 +627,12 @@ export function createAdapter(
 		const client = lookup(clients, params, "client");
 		const handleName = requireParam(params, "as");
 		rejectParams(params, "user_id");
-		type LoadOptions = Options<Client["loadIndex"]>;
+		type LoadOptions = Options<Client["loadCollection"]>;
 		const options = {
-			indexName: requireParam(params, "name"),
-			...pickParams<LoadOptions>(params, { key: "indexKey" }),
+			collectionName: requireParam(params, "name"),
+			...pickParams<LoadOptions>(params, { key: "encryptionKey" }),
 		} as LoadOptions;
-		indexes.set(handleName, await sdk(() => client.loadIndex(options)));
+		indexes.set(handleName, await sdk(() => client.loadCollection(options)));
 		return null;
 	}
 
@@ -640,7 +640,7 @@ export function createAdapter(
 
 	async function deleteIndex(params: Params): Promise<null> {
 		const index = indexForOp(params, "key");
-		await sdk(() => index.deleteIndex());
+		await sdk(() => index.deleteCollection());
 		return null;
 	}
 
@@ -662,7 +662,22 @@ export function createAdapter(
 	/** `upsert` options for the JSON path: items, or ids + vectors + metadata. */
 	function jsonUpsertOptions(params: Params): UpsertOptions {
 		if ("items" in params) {
-			return pickParams<UpsertOptions>(params, { items: "items" });
+			const options = pickParams<UpsertOptions>(params, { items: "items" });
+			// The protocol's item key `contents` is the SDK's `document`. An item
+			// carrying both goes through unchanged, so the SDK judges the pair.
+			if (Array.isArray(options.items)) {
+				options.items = options.items.map((item) => {
+					if (
+						!isPlainObject(item) ||
+						!("contents" in item) ||
+						"document" in item
+					)
+						return item;
+					const { contents, ...rest } = item as Params;
+					return { ...rest, document: contents };
+				}) as UpsertOptions["items"];
+			}
+			return options;
 		}
 		const options = pickParams<UpsertOptions>(params, {
 			ids: "ids",
@@ -717,17 +732,21 @@ export function createAdapter(
 			ids: items.map((item) => item.id),
 			vectors: binaryVectors(items.map((item) => item.vector)).flat,
 		};
-		for (const field of ["metadata", "contents"]) {
+		// The protocol's item key `contents` is the SDK's `documents` column.
+		for (const [field, column] of [
+			["metadata", "metadata"],
+			["contents", "documents"],
+		]) {
 			if (items.some((item) => field in item)) {
-				columns[field] = items.map((item) =>
+				columns[column] = items.map((item) =>
 					field in item ? item[field] : null,
 				);
 			}
 		}
-		// The binary upsert takes contents as (string | null)[]; bytes are only
-		// expressible on the JSON path.
-		const contents = columns.contents as unknown[] | undefined;
-		if (contents?.some((value) => value instanceof Uint8Array)) {
+		// The binary upsert takes documents as (string | null)[]; bytes are
+		// only expressible on the JSON path.
+		const documents = columns.documents as unknown[] | undefined;
+		if (documents?.some((value) => value instanceof Uint8Array)) {
 			throw new Unsupported(
 				"the binary upsert takes contents as strings, not bytes",
 			);
@@ -742,8 +761,17 @@ export function createAdapter(
 			ids: requireParam(params, "ids"),
 			...pickParams<GetOptions>(params, { include: "include" }),
 		} as GetOptions;
+		// The protocol's `contents` is the SDK's `document`, in include and in
+		// the rows.
+		if (Array.isArray(options.include)) {
+			options.include = options.include.map((field) =>
+				field === "contents" ? "document" : field,
+			);
+		}
 		const rows = await sdk(() => index.get(options));
-		return rows.map(encodeItem);
+		return rows.map(({ document, contents: _deprecated, ...row }) =>
+			encodeItem(document === undefined ? row : { ...row, contents: document }),
+		);
 	}
 
 	async function deleteIds(params: Params): Promise<null> {
@@ -756,7 +784,7 @@ export function createAdapter(
 	async function listIds(params: Params): Promise<unknown> {
 		const index = indexForOp(params, "key", "user_id");
 		const response = await sdk(() => index.listIds());
-		return encode(response.ids); // unwrap the documented {ids, count} envelope
+		return encode(response.ids); // unwrap the documented {ids} envelope
 	}
 
 	async function train(params: Params): Promise<null> {
@@ -807,9 +835,9 @@ export function createAdapter(
 			}
 			if ("contents" in params) {
 				if (Array.isArray(params.contents)) {
-					throw new Unsupported("queryContents takes one string, not a list");
+					throw new Unsupported("queryDocument takes one string, not a list");
 				}
-				options.queryContents = params.contents as string;
+				options.queryDocument = params.contents as string;
 			}
 		}
 		const response = await sdk(() => index.query(options));
@@ -863,14 +891,20 @@ export function createAdapter(
 	async function describe(params: Params): Promise<unknown> {
 		const index = indexForOp(params);
 		const description = await sdk(() => index.describe());
-		const { indexName, metadataSchema, bm25, ...rest } = description;
+		const {
+			collectionName,
+			indexName: _deprecated,
+			metadataSchema,
+			bm25,
+			...rest
+		} = description;
 		// Field names in the schema are user data: only the policy keys rename.
 		const schema: Params = {};
 		for (const [field, policy] of Object.entries(metadataSchema ?? {})) {
 			schema[field] = snakeKeys(policy);
 		}
 		return encode({
-			name: indexName, // the contract calls it `name`
+			name: collectionName, // the contract calls it `name`
 			...snakeKeys(rest),
 			metadata_schema: metadataSchema === undefined ? undefined : schema,
 			bm25: bm25 == null ? bm25 : snakeKeys(bm25),

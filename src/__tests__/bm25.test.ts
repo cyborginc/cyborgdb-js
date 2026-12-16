@@ -14,7 +14,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import * as dotenv from "dotenv";
 import {
 	Client,
-	type EncryptedIndex,
+	type Collection,
 	type MetadataResult,
 	type QueryResultItem,
 } from "../index";
@@ -77,13 +77,13 @@ const HYBRID_TEXT = "apple date";
 
 describe("BM25 full-text search (single full_text field)", () => {
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 			metadataSchema: { topic: { filterable: true } },
@@ -106,7 +106,7 @@ describe("BM25 full-text search (single full_text field)", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -380,7 +380,7 @@ describe("BM25 metadata-filter narrowing (two full_text fields)", () => {
 	// fixture above can't express. Also lets `textFields` genuinely exclude a hit
 	// (a term present only in the un-searched field).
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	// "quantum" appears in different fields per doc; `lang` splits the matches.
 	const ROWS: [string, string, string, string][] = [
@@ -394,9 +394,9 @@ describe("BM25 metadata-filter narrowing (two full_text fields)", () => {
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25_filter"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25_filter"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 			metadataSchema: { lang: { filterable: true } },
@@ -417,7 +417,7 @@ describe("BM25 metadata-filter narrowing (two full_text fields)", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -495,13 +495,13 @@ describe("BM25 metadata-filter narrowing (two full_text fields)", () => {
 describe("BM25 not configured (no full_text field)", () => {
 	// An index with no full_text field: BM25 is absent, not empty.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25_none"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25_none"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: DIM,
 			metric: "euclidean",
 		});
@@ -517,7 +517,7 @@ describe("BM25 not configured (no full_text field)", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -569,7 +569,7 @@ describe("BM25 analyzer", () => {
 	// otherwise go unnoticed. Every expectation was measured against a running
 	// service, not assumed. Mirrors py TestBM25Analyzer.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	const ROWS: Record<string, string> = {
 		stem: "running runner runs",
@@ -586,9 +586,9 @@ describe("BM25 analyzer", () => {
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25_analyzer"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25_analyzer"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			textFields: ["body"],
@@ -605,7 +605,7 @@ describe("BM25 analyzer", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -677,7 +677,7 @@ describe("BM25 scoring properties", () => {
 	// Only relative order is asserted, never an absolute score: scores shift
 	// legitimately with `analyzerVersion`. Mirrors py TestBM25ScoringProperties.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	const ranked = async (text: string) =>
 		(await index.queryMetadata({ text })).map((r) => r.id);
@@ -688,9 +688,9 @@ describe("BM25 scoring properties", () => {
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25_scoring"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25_scoring"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			textFields: ["body"],
@@ -704,7 +704,7 @@ describe("BM25 scoring properties", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -749,12 +749,12 @@ describe("BM25 tuning parameters", () => {
 	// difference that parameter is responsible for. Mirrors py
 	// TestBM25TuningParameters.
 	let client: Client;
-	const indexes: EncryptedIndex[] = [];
+	const indexes: Collection[] = [];
 
 	const seeded = async (label: string, opts: Record<string, number> = {}) => {
-		const index = await client.createIndex({
-			indexName: newIndexName(`bm25_tune_${label}`),
-			indexKey: new Uint8Array(randomBytes(32)),
+		const index = await client.createCollection({
+			collectionName: newIndexName(`bm25_tune_${label}`),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			textFields: ["body"],
@@ -769,9 +769,9 @@ describe("BM25 tuning parameters", () => {
 		return index;
 	};
 
-	const rankedIn = async (index: EncryptedIndex, text: string) =>
+	const rankedIn = async (index: Collection, text: string) =>
 		(await index.queryMetadata({ text })).map((r) => r.id);
-	const scoresIn = async (index: EncryptedIndex, text: string) =>
+	const scoresIn = async (index: Collection, text: string) =>
 		Object.fromEntries(
 			(await index.queryMetadata({ text })).map((r) => [r.id, r.score ?? 0]),
 		);
@@ -783,7 +783,7 @@ describe("BM25 tuning parameters", () => {
 	afterAll(async () => {
 		for (const index of indexes) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}
@@ -827,16 +827,16 @@ describe("BM25 lifecycle", () => {
 	// core -> service -> SDK, where stale statistics would skew every score with
 	// no error surface. Mirrors py TestBM25Lifecycle.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
 	const ids = async (text: string) =>
 		idSet(await index.queryMetadata({ text }));
 
 	beforeEach(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("bm25_lifecycle"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("bm25_lifecycle"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			textFields: ["body"],
@@ -857,7 +857,7 @@ describe("BM25 lifecycle", () => {
 
 	afterEach(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -943,9 +943,9 @@ describe("hybrid fusion (deterministic)", () => {
 	// rather than noise. Core proves the fusion maths; these prove the wiring.
 	// Mirrors py TestHybridFusionDeterministic.
 	let client: Client;
-	let index: EncryptedIndex;
+	let index: Collection;
 
-	type HybridOpts = Parameters<EncryptedIndex["query"]>[0];
+	type HybridOpts = Parameters<Collection["query"]>[0];
 
 	const hybrid = async (opts: HybridOpts = {}) =>
 		flattenResults(
@@ -972,9 +972,9 @@ describe("hybrid fusion (deterministic)", () => {
 
 	beforeAll(async () => {
 		client = newClient();
-		index = await client.createIndex({
-			indexName: newIndexName("hybrid_fusion"),
-			indexKey: new Uint8Array(randomBytes(32)),
+		index = await client.createCollection({
+			collectionName: newIndexName("hybrid_fusion"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			// filterable spelled out: the fullText-only shorthand is not
@@ -1000,7 +1000,7 @@ describe("hybrid fusion (deterministic)", () => {
 
 	afterAll(async () => {
 		try {
-			await index.deleteIndex();
+			await index.deleteCollection();
 		} catch {
 			// best-effort cleanup
 		}
@@ -1110,16 +1110,16 @@ describe("hybrid fusion (deterministic)", () => {
 describe("metadata field policy defaults", () => {
 	// Mirrors py TestMetadataFieldPolicyDefaults.
 	let client: Client;
-	const created: EncryptedIndex[] = [];
+	const created: Collection[] = [];
 
 	const WANT = { filterable: false, pattern: false, fullText: true };
 
 	const makeIndex = async (
 		opts: Record<string, unknown>,
-	): Promise<EncryptedIndex> => {
-		const index = await client.createIndex({
-			indexName: newIndexName("policy"),
-			indexKey: new Uint8Array(randomBytes(32)),
+	): Promise<Collection> => {
+		const index = await client.createCollection({
+			collectionName: newIndexName("policy"),
+			encryptionKey: new Uint8Array(randomBytes(32)),
 			dimension: HYBRID_DIM,
 			metric: "euclidean",
 			...opts,
@@ -1135,7 +1135,7 @@ describe("metadata field policy defaults", () => {
 	afterAll(async () => {
 		for (const index of created) {
 			try {
-				await index.deleteIndex();
+				await index.deleteCollection();
 			} catch {
 				// best-effort cleanup
 			}

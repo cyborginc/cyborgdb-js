@@ -13,7 +13,7 @@
  */
 
 /**
- * Request model for minting a user API key scoped to one index.
+ * Request model for minting a user API key scoped to one collection.
  * @export
  * @interface CreateUserRequest
  */

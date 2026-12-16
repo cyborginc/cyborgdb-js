@@ -1,6 +1,6 @@
-import { DefaultApi } from "./apis/DefaultApi";
 import { randomBytes, toHex } from "./bytes";
-import { EncryptedIndex } from "./encryptedIndex";
+import { renamed, warnDeprecated } from "./deprecation";
+import { Collection } from "./encryptedIndex";
 import {
 	CyborgDBValidationError,
 	handleApiError,
@@ -8,37 +8,54 @@ import {
 } from "./errors";
 import { createInsecureFetch } from "./insecureFetch";
 import type {
-	CreateIndexRequest,
-	CreateIndexRequestStoragePrecisionEnum,
-	IndexInfo,
-	IndexOperationRequest,
+	CollectionInfo,
+	CollectionOperationRequest,
+	CreateCollectionRequest,
+	CreateCollectionRequestStoragePrecisionEnum,
 	MetadataFieldPolicy,
 } from "./models";
 import { isNodeRuntime } from "./nodeInterop";
 import { Configuration } from "./runtime";
+import { createServiceApis, type ServiceApis } from "./serviceApis";
 import type { EmbeddingModel, HealthResponse, TrainingStatus } from "./types";
+
+/**
+ * Everything `createCollection` takes besides the name and key. See
+ * {@link CyborgDB.createCollection} for what each setting does.
+ */
+export interface CollectionSettings {
+	kmsName?: string;
+	dimension?: number;
+	metric?: "euclidean" | "squared_euclidean" | "cosine";
+	embeddingModel?: string;
+	storagePrecision?: "float32" | "float16" | "tq12" | "tq8" | "tq6" | "tq4";
+	metadataSchema?: { [field: string]: MetadataFieldPolicy };
+	textFields?: string[];
+	bm25K1?: number;
+	bm25B?: number;
+}
 
 /**
  * CyborgDB TypeScript SDK
  * Provides an interface to interact with CyborgDB vector database service.
  *
  * The `apiKey` passed at construction is sent as the `X-API-Key` header on
- * every request and may be any of three kinds, depending on how the service
- * is deployed:
+ * every request. What it must be depends on how the service is deployed:
  *
- * - **Single service key** — the default; the one `CYBORGDB_API_KEY` the
- *   service was started with. Full access, no RBAC.
- * - **Root key** — when the service runs with `CYBORGDB_SERVICE_ROOT_KEY` set,
- *   RBAC is on. A client using the root key has admin access and can mint
- *   per-user keys via {@link EncryptedIndex.createUser}.
+ * - **No authentication** — the default, when the service runs without
+ *   `CYBORGDB_ROOT_API_KEY`. Every request is accepted, so `apiKey` can be
+ *   omitted.
+ * - **Root key** — when the service runs with `CYBORGDB_ROOT_API_KEY` set,
+ *   every request needs a key. The root key has admin access and can mint
+ *   per-user keys via {@link Collection.createUser}.
  * - **User key** (`cdbk_...`) — minted by `createUser` and scoped to one
- *   index with `read` / `write` permissions enforced cryptographically.
- *   A user client calls `loadIndex({ indexName })` with **no** `indexKey`
- *   (the service resolves it), then performs the data operations its
- *   permissions allow. User keys work only against KMS-backed indexes
- *   (the service must be able to resolve the index KEK server-side);
- *   SDK-supplied-KEK indexes have no server-side key to resolve for a
- *   user.
+ *   collection with `read` / `write` permissions enforced
+ *   cryptographically. A user client calls
+ *   `loadCollection({ collectionName })` with **no** `encryptionKey` (the
+ *   service resolves it), then performs the data operations its permissions
+ *   allow. This holds for KMS-backed collections and for collections created
+ *   with an `encryptionKey` alike: `createUser` wraps the collection's key for
+ *   the user, so the user never holds it.
  */
 /**
  * Reject a `baseUrl` that is not an http(s) URL. `new URL()` throws on
@@ -74,7 +91,7 @@ const REPLAYABLE_POST_PATHS = [
 	"/v1/vectors/get",
 	"/v1/vectors/list_ids",
 	"/v1/vectors/num_vectors",
-	"/v1/indexes/describe",
+	"/v1/collections/describe",
 ];
 
 function requestMethod(input: RequestInfo | URL, init?: RequestInit): string {
@@ -172,7 +189,7 @@ function isLoopbackHost(baseUrl: string): boolean {
 }
 
 export class CyborgDB {
-	private api: DefaultApi;
+	private api: ServiceApis;
 
 	/**
 	 * Create a new CyborgDB client
@@ -270,8 +287,8 @@ export class CyborgDB {
 		// without this.
 		//
 		// Redirects are never followed. Fetch drops only `Authorization` on a
-		// cross-origin redirect, so X-API-Key, X-Index-Key and (on a 307/308)
-		// an `index_key` body would reach wherever it points. The service never
+		// cross-origin redirect, so X-API-Key, X-Encryption-Key and (on a
+		// 307/308) an `encryption_key` body would reach wherever it points. The service never
 		// redirects its API, so a 3xx means the base URL or something in front
 		// of the service is misconfigured; it is raised as an error naming the
 		// target. cyborgdb-py and cyborgdb-go refuse redirects the same way.
@@ -324,60 +341,67 @@ export class CyborgDB {
 			},
 		});
 
-		this.api = new DefaultApi(config);
+		this.api = createServiceApis(config);
 	}
 
 	/**
-	 * List all available indexes
-	 * @returns Promise with the list of index names
+	 * List all available collections
+	 * @returns Promise with the list of collection names
 	 */
-	async listIndexes(): Promise<string[]> {
+	async listCollections(): Promise<string[]> {
 		try {
-			const response = await this.api.listIndexes();
-			return response.indexes || [];
+			const response = await this.api.collections.listCollections();
+			return response.collections || [];
 		} catch (error: unknown) {
 			handleApiError(error);
 		}
 	}
 
+	/** @deprecated Use {@link listCollections}. */
+	async listIndexes(): Promise<string[]> {
+		warnDeprecated("listIndexes()", "listCollections()");
+		return this.listCollections();
+	}
+
 	/**
-	 * Validate an optional index key is exactly 32 bytes. No-op when undefined
-	 * (KMS-managed indexes supply no key). Mirrors py's `_validate_index_key`
-	 * and go's `keyBytesToHex` length check.
+	 * Validate an optional encryption key is exactly 32 bytes. No-op when
+	 * undefined (KMS-backed collections supply no key). Mirrors py's
+	 * `validate_encryption_key` and go's `keyBytesToHex` length check.
 	 */
-	private validateKeyLength(indexKey?: Uint8Array): void {
-		if (indexKey !== undefined && indexKey.length !== 32) {
+	private validateKeyLength(encryptionKey?: Uint8Array): void {
+		if (encryptionKey !== undefined && encryptionKey.length !== 32) {
 			throw new CyborgDBValidationError(
-				`indexKey must be 32 bytes, got ${indexKey.length}`,
+				`encryptionKey must be 32 bytes, got ${encryptionKey.length}`,
 			);
 		}
 	}
 
 	/**
-	 * Create a new encrypted DiskIVF index
+	 * Create a new encrypted collection (a DiskIVF index)
 	 *
-	 * Two key-management modes — pass exactly one of `indexKey` / `kmsName`:
-	 *   - SDK-managed (legacy): pass `indexKey`, omit `kmsName`. The SDK
-	 *     supplies the 32-byte key directly; the service records this as
+	 * Two key-management modes — pass exactly one of `encryptionKey` / `kmsName`:
+	 *   - SDK-managed: pass `encryptionKey`, omit `kmsName`. The SDK supplies
+	 *     the 32-byte key directly; the service records this as
 	 *     `provider: none`.
 	 *   - KMS-managed: pass `kmsName` (referencing a registry entry), omit
-	 *     `indexKey`. The service generates and wraps the KEK internally; the
-	 *     SDK never holds a key.
+	 *     `encryptionKey`. The service generates and wraps the key internally;
+	 *     the SDK never holds a key.
 	 *
-	 * At least one of `indexKey` / `kmsName` is required. Supplying both is
-	 * rejected by the service with a 400 (the named slot already determines
+	 * At least one of `encryptionKey` / `kmsName` is required. Supplying both
+	 * is rejected by the service with a 400 (the named slot already determines
 	 * the key source); `none` is not a registry slot you reference by name.
 	 *
-	 * @param indexName Name of the index
-	 * @param indexKey 32-byte encryption key (required unless `kmsName` references a real KMS provider)
+	 * @param collectionName Name of the collection
+	 * @param encryptionKey 32-byte encryption key (required unless `kmsName` references a real KMS provider)
+	 * @param indexKey Deprecated name for `encryptionKey`; passing both throws
 	 * @param kmsName Optional name of a `kms.registry` entry in the service config
 	 * @param dimension Vector dimensionality (auto-detected from the first upsert if omitted)
-	 * @param metric Distance metric for the index (optional)
+	 * @param metric Distance metric for the collection (optional)
 	 * @param embeddingModel Optional name of embedding model
 	 * @param storagePrecision Optional on-disk rerank-vector precision. `'float32'`
 	 *   (default) or `'float16'` (half the storage), or a TurboQuant tier
 	 *   `'tq12'` / `'tq8'` / `'tq6'` / `'tq4'` (12/8/6/4 bits per dim) that trades
-	 *   storage for a small recall/latency cost. `'tq4'` requires the cosine
+	 *   storage for a small recall/latency cost. Every tier works with every
 	 *   metric. Chosen at create time and immutable.
 	 * @param metadataSchema Optional per-field metadata indexing policy, fixed at
 	 *   create time: `{ title: { filterable: true, pattern: true } }`. Fields left
@@ -396,12 +420,13 @@ export class CyborgDB {
 	 * @param bm25K1 BM25 term-frequency saturation (default 1.2). Requires at
 	 *   least one full-text field.
 	 * @param bm25B BM25 length-normalization strength (default 0.75). Requires at
-	 *   least one full-text field. BM25 search is opt-in and derived — an index
-	 *   with no full-text field writes no BM25 config at all.
-	 * @returns Promise with the created index
+	 *   least one full-text field. BM25 search is opt-in and derived — a
+	 *   collection with no full-text field writes no BM25 config at all.
+	 * @returns Promise with the created collection
 	 */
-	async createIndex({
-		indexName,
+	async createCollection({
+		collectionName,
+		encryptionKey: newKey,
 		indexKey,
 		kmsName,
 		dimension,
@@ -413,39 +438,39 @@ export class CyborgDB {
 		bm25K1,
 		bm25B,
 	}: {
-		indexName: string;
+		collectionName: string;
+		encryptionKey?: Uint8Array;
+		/** @deprecated Use `encryptionKey`. */
 		indexKey?: Uint8Array;
-		kmsName?: string;
-		dimension?: number;
-		metric?: "euclidean" | "squared_euclidean" | "cosine";
-		embeddingModel?: string;
-		storagePrecision?: "float32" | "float16" | "tq12" | "tq8" | "tq6" | "tq4";
-		metadataSchema?: { [field: string]: MetadataFieldPolicy };
-		textFields?: string[];
-		bm25K1?: number;
-		bm25B?: number;
-	}) {
-		// Local guard mirrored from the py/go SDKs: at least one of the two.
-		if (indexKey === undefined && kmsName === undefined) {
+	} & CollectionSettings): Promise<Collection> {
+		const encryptionKey = renamed(
+			"encryptionKey",
+			newKey,
+			"indexKey",
+			indexKey,
+		);
+		// Local guard mirrored from the py/go SDKs: one of the two must be set.
+		// Both set is forwarded, and the service rejects it.
+		if (encryptionKey === undefined && kmsName === undefined) {
 			throw new CyborgDBValidationError(
-				"createIndex requires indexKey, kmsName, or both",
+				"createCollection requires exactly one of encryptionKey or kmsName",
 			);
 		}
 		// Validate the key only when present (still must be 32 bytes).
-		this.validateKeyLength(indexKey);
+		this.validateKeyLength(encryptionKey);
 
 		try {
-			const keyHex = indexKey ? toHex(indexKey) : undefined;
+			const keyHex = encryptionKey ? toHex(encryptionKey) : undefined;
 
-			const createRequest: CreateIndexRequest = {
-				indexName: indexName,
+			const createRequest: CreateCollectionRequest = {
+				collectionName,
 				dimension: dimension,
 				embeddingModel: embeddingModel,
 				metric: metric,
 				storagePrecision: storagePrecision as
-					| CreateIndexRequestStoragePrecisionEnum
+					| CreateCollectionRequestStoragePrecisionEnum
 					| undefined,
-				...(keyHex !== undefined && { indexKey: keyHex }),
+				...(keyHex !== undefined && { encryptionKey: keyHex }),
 				...(kmsName !== undefined && { kmsName }),
 				...(metadataSchema !== undefined && { metadataSchema }),
 				...(textFields !== undefined && { textFields }),
@@ -453,77 +478,64 @@ export class CyborgDB {
 				...(bm25B !== undefined && { bm25B }),
 			};
 
-			await this.api.createIndex({
-				createIndexRequest: createRequest,
+			await this.api.collections.createCollection({
+				createCollectionRequest: createRequest,
 			});
-			return new EncryptedIndex(indexName, indexKey, this.api);
+			return new Collection(collectionName, encryptionKey, this.api);
 		} catch (error: unknown) {
 			handleApiError(error);
 		}
 	}
 
 	/**
-	 * Retrieve detailed information about an existing index
-	 *
-	 * This is a low-level method used internally by other operations. It fetches
-	 * comprehensive index metadata including configuration, training status, and
-	 * operational parameters.
-	 *
-	 * **Information Retrieved:**
-	 * - Index name and type (disk_ivf)
-	 * - Current training status (trained/untrained)
-	 * - Index configuration (dimensions, metrics, clustering parameters)
-	 * - Vector count and other operational statistics
-	 *
-	 * **Security Note:**
-	 * Requires the correct encryption key - invalid keys will result in authentication errors.
-	 * The key must be the same 32-byte key used when the index was created.
-	 *
-	 * **Usage Examples:**
-	 * ```typescript
-	 * // Typically used internally, but can be called directly
-	 * const indexInfo = await client.describeIndex("my-index", indexKey);
-	 * console.log(`Is trained: ${indexInfo.isTrained}`);
-	 * console.log(`Dimensions: ${indexInfo.dimension}`);
-	 * ```
-	 *
-	 * @param indexName Name of the index to describe
-	 * @param indexKey 32-byte encryption key (omit for fully-KMS-managed indexes)
-	 * @returns Promise resolving to complete index information and metadata
-	 * @throws Error if index doesn't exist, key is invalid, or server unreachable
-	 * @private Internal method - consider using loadIndex() for public access
+	 * @deprecated Use {@link createCollection}, which takes the same options
+	 * with `collectionName` and `encryptionKey` in place of `indexName` and
+	 * `indexKey`.
 	 */
-	private async describeIndex(
-		indexName: string,
-		indexKey?: Uint8Array,
-	): Promise<IndexInfo> {
+	async createIndex({
+		indexName,
+		indexKey,
+		...settings
+	}: {
+		indexName: string;
+		indexKey?: Uint8Array;
+	} & CollectionSettings): Promise<Collection> {
+		warnDeprecated("createIndex()", "createCollection()");
+		return this.createCollection({
+			...settings,
+			collectionName: indexName,
+			encryptionKey: indexKey,
+		});
+	}
+
+	/**
+	 * Describe a collection, checking that it exists and that the key opens it.
+	 * `encryptionKey` is omitted for a KMS-backed collection.
+	 */
+	private async describeCollection(
+		collectionName: string,
+		encryptionKey?: Uint8Array,
+	): Promise<CollectionInfo> {
 		try {
-			// Convert binary key to hex string format expected by API. Omit it
-			// entirely for fully-KMS-managed indexes (server resolves the KEK).
-			const keyHex = indexKey ? toHex(indexKey) : undefined;
-
-			// Prepare request with index identifier and (optional) authentication key
-			const request: IndexOperationRequest = {
-				indexName: indexName,
-				...(keyHex !== undefined && { indexKey: keyHex }),
+			// Omit the key entirely for a KMS-backed collection (the service
+			// resolves it).
+			const keyHex = encryptionKey ? toHex(encryptionKey) : undefined;
+			const request: CollectionOperationRequest = {
+				collectionName,
+				...(keyHex !== undefined && { encryptionKey: keyHex }),
 			};
-
-			// Make API call to retrieve comprehensive index information
-			const apiResponse = await this.api.describeIndex({
-				indexOperationRequest: request,
+			return await this.api.collections.describeCollection({
+				collectionOperationRequest: request,
 			});
-
-			// Extract and return the structured response
-			return apiResponse;
 		} catch (error: unknown) {
-			handleApiError(error, { indexName });
+			handleApiError(error, { collectionName });
 		}
 	}
 
 	/**
 	 * Generate a cryptographically secure 32-byte encryption key
 	 *
-	 * Creates a random 32-byte (256-bit) key suitable for index encryption.
+	 * Creates a random 32-byte (256-bit) key suitable for collection encryption.
 	 * Each key is unique and provides strong security for your vector data.
 	 *
 	 * @returns Uint8Array containing 32 cryptographically secure random bytes
@@ -538,7 +550,7 @@ export class CyborgDB {
 	/**
 	 * Static method to generate a cryptographically secure 32-byte encryption key
 	 *
-	 * Creates a random 32-byte (256-bit) key suitable for index encryption.
+	 * Creates a random 32-byte (256-bit) key suitable for collection encryption.
 	 * Each key is unique and provides strong security for your vector data.
 	 *
 	 * @returns Uint8Array containing 32 cryptographically secure random bytes
@@ -551,17 +563,49 @@ export class CyborgDB {
 	}
 
 	/**
-	 * Load and connect to an existing encrypted index
+	 * Load and connect to an existing encrypted collection
 	 *
-	 * Establishes a connection to a previously created index using its name and
-	 * (optionally) its encryption key. For fully-KMS-managed indexes the service
-	 * resolves the KEK from its own cache, so `indexKey` is optional. For legacy
-	 * (SDK-managed) indexes and `provider: none` KMS slots, `indexKey` is required.
+	 * Establishes a connection to a previously created collection using its
+	 * name and (optionally) its encryption key. For a KMS-backed collection the
+	 * service resolves the key itself, so `encryptionKey` is optional. For a
+	 * collection created with an `encryptionKey`, it is required, except for a
+	 * client using a user key from `createUser`, which needs none.
 	 *
-	 * @param indexName Name of the existing index to load
-	 * @param indexKey 32-byte encryption key (omit for fully-KMS-managed indexes)
-	 * @returns Promise resolving to EncryptedIndex instance ready for vector operations
-	 * @throws Error if index doesn't exist, key is incorrect, or connection fails
+	 * @param collectionName Name of the existing collection to load
+	 * @param encryptionKey 32-byte encryption key (omit for a KMS-backed collection)
+	 * @param indexKey Deprecated name for `encryptionKey`; passing both throws
+	 * @returns Promise resolving to a Collection ready for vector operations
+	 * @throws Error if the collection doesn't exist, the key is incorrect, or the connection fails
+	 */
+	async loadCollection({
+		collectionName,
+		encryptionKey: newKey,
+		indexKey,
+	}: {
+		collectionName: string;
+		encryptionKey?: Uint8Array;
+		/** @deprecated Use `encryptionKey`. */
+		indexKey?: Uint8Array;
+	}): Promise<Collection> {
+		const encryptionKey = renamed(
+			"encryptionKey",
+			newKey,
+			"indexKey",
+			indexKey,
+		);
+		// Validate the key only when present (KMS-backed collections supply none).
+		this.validateKeyLength(encryptionKey);
+		// Validate that the collection exists and the key is correct
+		const response = await this.describeCollection(
+			collectionName,
+			encryptionKey,
+		);
+		return new Collection(response.collectionName, encryptionKey, this.api);
+	}
+
+	/**
+	 * @deprecated Use {@link loadCollection}, which takes `collectionName` and
+	 * `encryptionKey` in place of `indexName` and `indexKey`.
 	 */
 	async loadIndex({
 		indexName,
@@ -569,27 +613,32 @@ export class CyborgDB {
 	}: {
 		indexName: string;
 		indexKey?: Uint8Array;
-	}): Promise<EncryptedIndex> {
-		// Validate the key only when present (KMS-backed indexes supply none).
-		this.validateKeyLength(indexKey);
-		// Validate that the index exists and the key is correct
-		const response = await this.describeIndex(indexName, indexKey);
-		return new EncryptedIndex(response.indexName, indexKey, this.api);
+	}): Promise<Collection> {
+		warnDeprecated("loadIndex()", "loadCollection()");
+		return this.loadCollection({
+			collectionName: indexName,
+			encryptionKey: indexKey,
+		});
 	}
 
 	/**
-	 * Which indexes are training or queued to train, and the vector count an
-	 * index must reach before its first training.
+	 * The service's training queue: the collections training now or queued to
+	 * train. `trainingIndexes` and `queuedIndexes` repeat the two lists under
+	 * their deprecated names.
 	 * @returns Promise with the training status
 	 */
 	async getTrainingStatus(): Promise<TrainingStatus> {
 		try {
-			const response = await this.api.getTrainingStatus();
-			// The service also reports its worker and queue internals; those
-			// stay out of the public API.
+			const response = await this.api.collections.getTrainingStatus();
+			const trainingCollections = [...(response.trainingCollections ?? [])];
+			const queuedCollections = [...(response.queuedCollections ?? [])];
 			return {
-				trainingIndexes: [...(response.trainingIndexes ?? [])],
-				retrainThreshold: response.retrainThreshold,
+				trainingCollections,
+				queuedCollections,
+				currentlyTraining: response.currentlyTraining,
+				workerRunning: response.workerRunning,
+				trainingIndexes: [...trainingCollections],
+				queuedIndexes: [...queuedCollections],
 			};
 		} catch (error: unknown) {
 			handleApiError(error);
@@ -602,7 +651,7 @@ export class CyborgDB {
 	 */
 	async listEmbeddingModels(): Promise<EmbeddingModel[]> {
 		try {
-			const response = await this.api.listEmbeddingModels();
+			const response = await this.api.service.listEmbeddingModels();
 			return (response.models ?? []).map(
 				({ name, revision, dimension, maxSeqLength, normalize }) => ({
 					name,
@@ -623,7 +672,7 @@ export class CyborgDB {
 	 */
 	async getHealth(): Promise<HealthResponse> {
 		try {
-			const response = await this.api.healthCheck();
+			const response = await this.api.service.healthCheck();
 			return response as HealthResponse;
 		} catch (error: unknown) {
 			handleApiError(error);

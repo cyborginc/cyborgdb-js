@@ -15,10 +15,9 @@ beforeAll(async () => {
 			? { status: failWith, body: { detail: "boom" } }
 			: {
 					body: {
-						training_indexes: ["a", "b"],
-						retrain_threshold: 10000,
+						training_collections: ["a", "b"],
 						currently_training: "a",
-						queued_indexes: ["b"],
+						queued_collections: ["b"],
 						worker_running: true,
 						worker_pid: 1234,
 						global_training: { a: { started: 1 } },
@@ -37,10 +36,14 @@ beforeEach(() => {
 const client = () => new Client({ baseUrl: standIn.url, apiKey: "k" });
 
 describe("getTrainingStatus()", () => {
-	it("returns only the two documented fields", async () => {
+	it("returns the documented fields and their deprecated copies", async () => {
 		expect(await client().getTrainingStatus()).toEqual({
+			trainingCollections: ["a", "b"],
+			queuedCollections: ["b"],
+			currentlyTraining: "a",
+			workerRunning: true,
 			trainingIndexes: ["a", "b"],
-			retrainThreshold: 10000,
+			queuedIndexes: ["b"],
 		});
 	});
 
@@ -49,7 +52,7 @@ describe("getTrainingStatus()", () => {
 		expect(standIn.requests).toEqual([
 			expect.objectContaining({
 				method: "GET",
-				url: "/v1/indexes/training-status",
+				url: "/v1/collections/training-status",
 			}),
 		]);
 	});

@@ -36,12 +36,6 @@ export interface QueryMetadataResponse {
      * @memberof QueryMetadataResponse
      */
     ids: Array<string>;
-    /**
-     * Number of items returned.
-     * @type {number}
-     * @memberof QueryMetadataResponse
-     */
-    count: number;
 }
 
 /**
@@ -49,7 +43,6 @@ export interface QueryMetadataResponse {
  */
 export function instanceOfQueryMetadataResponse(value: object): value is QueryMetadataResponse {
     if (!('ids' in value) || value['ids'] === undefined) return false;
-    if (!('count' in value) || value['count'] === undefined) return false;
     return true;
 }
 
@@ -65,7 +58,6 @@ export function QueryMetadataResponseFromJSONTyped(json: any, ignoreDiscriminato
         
         'results': json['results'] == null ? undefined : ((json['results'] as Array<any>).map(MetadataResultFromJSON)),
         'ids': json['ids'],
-        'count': json['count'],
     };
 }
 
@@ -82,7 +74,6 @@ export function QueryMetadataResponseToJSONTyped(value?: QueryMetadataResponse |
         
         'results': value['results'] == null ? undefined : ((value['results'] as Array<any>).map(MetadataResultToJSON)),
         'ids': value['ids'],
-        'count': value['count'],
     };
 }
 

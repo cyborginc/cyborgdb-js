@@ -28,7 +28,7 @@ import {
  */
 export interface BinaryQueryRequest {
     /**
-     * Query text for a BM25 full-text leg. Requires an index with at least one full_text field. Omitted/empty leaves the query text-free.
+     * Query text for a BM25 full-text leg. Requires a collection with at least one full_text field. Omitted/empty leaves the query text-free.
      * @type {string}
      * @memberof BinaryQueryRequest
      */
@@ -70,17 +70,17 @@ export interface BinaryQueryRequest {
      */
     windowMult?: number | null;
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof BinaryQueryRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof BinaryQueryRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * 
      * @type {BinaryQueryBatch}
@@ -112,7 +112,7 @@ export interface BinaryQueryRequest {
      */
     greedy?: boolean | null;
     /**
-     * Metadata filters as a JSON object. Operators: `$eq`, `$ne`, `$in`, `$nin`, `$exists`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$contains`, combined with `$and` / `$or` / `$nor` / `$not`. Filtering works on any metadata field; the index's `metadata_schema` only decides how a filter is resolved — fields marked `filterable` (the default) are answered from the inverted index, and `$regex` / `$contains` are answered from the regex dictionary on `pattern` fields. Anything else falls back to a post-filter over the decrypted metadata, which is correct but slower. Dates have no native type: store and filter them as epoch milliseconds.
+     * Metadata filters as a JSON object. Operators: `$eq`, `$ne`, `$in`, `$nin`, `$exists`, `$gt`, `$gte`, `$lt`, `$lte`, `$regex`, `$contains`, combined with `$and` / `$or` / `$nor` / `$not`. Filtering works on any metadata field; the collection's `metadata_schema` only decides how a filter is resolved — fields marked `filterable` (the default) are answered from the inverted index, and `$regex` / `$contains` are answered from the regex dictionary on `pattern` fields. Anything else falls back to a post-filter over the decrypted metadata, which is correct but slower. Dates have no native type: store and filter them as epoch milliseconds.
      * @type {{ [key: string]: any; }}
      * @memberof BinaryQueryRequest
      */
@@ -140,7 +140,6 @@ export type BinaryQueryRequestIncludeEnum = typeof BinaryQueryRequestIncludeEnum
  * Check if a given object implements the BinaryQueryRequest interface.
  */
 export function instanceOfBinaryQueryRequest(value: object): value is BinaryQueryRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     if (!('batch' in value) || value['batch'] === undefined) return false;
     return true;
 }
@@ -162,8 +161,8 @@ export function BinaryQueryRequestFromJSONTyped(json: any, ignoreDiscriminator: 
         'alpha': json['alpha'] == null ? undefined : json['alpha'],
         'rrfK': json['rrf_k'] == null ? undefined : json['rrf_k'],
         'windowMult': json['window_mult'] == null ? undefined : json['window_mult'],
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'batch': BinaryQueryBatchFromJSON(json['batch']),
         'topK': json['top_k'] == null ? undefined : json['top_k'],
         'nProbes': json['n_probes'] == null ? undefined : json['n_probes'],
@@ -192,8 +191,8 @@ export function BinaryQueryRequestToJSONTyped(value?: BinaryQueryRequest | null,
         'alpha': value['alpha'],
         'rrf_k': value['rrfK'],
         'window_mult': value['windowMult'],
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'batch': BinaryQueryBatchToJSON(value['batch']),
         'top_k': value['topK'],
         'n_probes': value['nProbes'],

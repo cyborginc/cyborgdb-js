@@ -85,7 +85,7 @@ jobs:
           export-env: true
         env:
           OP_SERVICE_ACCOUNT_TOKEN: ${{ secrets.OP_TOKEN }}
-          CYBORGDB_API_KEY: "op://CyborgDB/CyborgDB ${{ needs.compute_version.outputs.env == 'dev' && 'Dev' || needs.compute_version.outputs.env == 'staging' && 'Staging' || 'Prod' }}/CYBORGDB_API_KEY_STANDARD"
+          CYBORGDB_LICENSE_KEY: "op://CyborgDB/CyborgDB ${{ needs.compute_version.outputs.env == 'dev' && 'Dev' || needs.compute_version.outputs.env == 'staging' && 'Staging' || 'Prod' }}/CYBORGDB_API_KEY_STANDARD"
 
       - name: Load CodeArtifact account ID from 1Password
         if: needs.compute_version.outputs.env != 'prod'
@@ -126,6 +126,9 @@ jobs:
         run: npm run build
 
       - name: Test with Standard version
+        env:
+          # The key the tests' clients send; authentication is off, so any key works.
+          CYBORGDB_API_KEY: ${{ env.CYBORGDB_LICENSE_KEY }}
         run: |
           echo "=== Testing with Standard version ==="
           # Set up environment for Standard

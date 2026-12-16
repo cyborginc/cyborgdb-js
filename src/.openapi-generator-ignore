@@ -22,6 +22,6 @@
 # Then explicitly reverse the ignore rule for a single file:
 #!docs/README.md
 
-# index.ts is hand-maintained (public SDK exports: CyborgDB, EncryptedIndex,
+# index.ts is hand-maintained (public SDK exports: CyborgDB, Collection,
 # custom types). The generator's barrel would clobber it — keep ours.
 index.ts

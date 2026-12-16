@@ -19,23 +19,23 @@ import {
 } from './VectorItem';
 
 /**
- * Request model for adding or updating vectors in an encrypted index.
+ * Request model for adding or updating vectors in an encrypted collection.
  * @export
  * @interface UpsertRequest
  */
 export interface UpsertRequest {
     /**
-     * ID name
+     * Name of the collection. Required (or its deprecated alias `index_name`).
      * @type {string}
      * @memberof UpsertRequest
      */
-    indexName: string;
+    collectionName?: string;
     /**
-     * 32-byte encryption key as hex string.  Required for SDK-supplied indexes; must be omitted for KMS-backed indexes (the service resolves the KEK via the index's KMSBlob).
+     * 32-byte encryption key as hex string.  Required for collections created with an encryption key; must be omitted for KMS-backed collections (the service resolves the KEK via the collection's KMS envelope).
      * @type {string}
      * @memberof UpsertRequest
      */
-    indexKey?: string | null;
+    encryptionKey?: string | null;
     /**
      * List of vector items to be inserted or updated.
      * @type {Array<VectorItem>}
@@ -48,7 +48,6 @@ export interface UpsertRequest {
  * Check if a given object implements the UpsertRequest interface.
  */
 export function instanceOfUpsertRequest(value: object): value is UpsertRequest {
-    if (!('indexName' in value) || value['indexName'] === undefined) return false;
     if (!('items' in value) || value['items'] === undefined) return false;
     return true;
 }
@@ -63,8 +62,8 @@ export function UpsertRequestFromJSONTyped(json: any, ignoreDiscriminator: boole
     }
     return {
         
-        'indexName': json['index_name'],
-        'indexKey': json['index_key'] == null ? undefined : json['index_key'],
+        'collectionName': json['collection_name'] == null ? undefined : json['collection_name'],
+        'encryptionKey': json['encryption_key'] == null ? undefined : json['encryption_key'],
         'items': ((json['items'] as Array<any>).map(VectorItemFromJSON)),
     };
 }
@@ -80,8 +79,8 @@ export function UpsertRequestToJSONTyped(value?: UpsertRequest | null, ignoreDis
 
     return {
         
-        'index_name': value['indexName'],
-        'index_key': value['indexKey'],
+        'collection_name': value['collectionName'],
+        'encryption_key': value['encryptionKey'],
         'items': ((value['items'] as Array<any>).map(VectorItemToJSON)),
     };
 }
