@@ -251,9 +251,10 @@ jobs:
           retention-days: 5
 
   publish_to_npm:
-    needs: [build_package]
+    needs: [compute_version, build_package]
     runs-on: ubuntu-latest
-    if: github.ref_type == 'tag'
+    # Only prod tags publish; rc tags (env=staging) stop after build_package.
+    if: github.ref_type == 'tag' && needs.compute_version.outputs.env == 'prod'
     environment: prod
     permissions:
       id-token: write
