@@ -22,10 +22,10 @@ npm install @langchain/core
 
 ```typescript
 import { CyborgVectorStore } from 'cyborgdb/integrations/langchain';
-import { CyborgDB } from 'cyborgdb';
+import { Client } from 'cyborgdb';
 
 // Initialize the client
-const client = new CyborgDB({
+const client = new Client({
   baseUrl: 'http://localhost:8000',
   apiKey: 'your-api-key',
   verifySsl: false

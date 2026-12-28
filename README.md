@@ -53,7 +53,7 @@ import { Client } from 'cyborgdb';
 
 // Initialize the client
 const client = new Client({ 
-  baseUrl: 'https://localhost:8000', 
+  baseUrl: 'http://localhost:8000', 
   apiKey: 'your-api-key' // optional; only if the service was started with one
 });
 
@@ -93,7 +93,7 @@ const results = await collection.query({
 });
 
 // Print the results
-results.results.forEach(result => {
+results.results.flat().forEach(result => {
   console.log(`ID: ${result.id}, Distance: ${result.distance}`);
 });
 ```
@@ -156,7 +156,7 @@ const models = await client.listEmbeddingModels();
 Collections can be encrypted under a key managed by a KMS instead of one held by
 the SDK. The KMS entries (`kms.registry`) are configured **server-side** in the
 cyborgdb-service YAML and referenced by name via `kmsName`. The SDK has no KMS
-management surface — see [`BYOK.md`](https://github.com/cyborginc/cyborgdb-service/blob/main/BYOK.md)
+management surface — see the [KMS and BYOK guide](https://docs.cyborg.co/versions/latest/service/guides/advanced/kms-byok)
 for operator/customer setup.
 
 There are two key-management modes — supply **exactly one** of `encryptionKey` /
